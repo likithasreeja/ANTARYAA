@@ -1,0 +1,99 @@
+sku,name,category,costPrice,sellingPrice,quantity,minStock,unit
+KIR-001,"Aashirvaad Shudh Chakki Atta (5kg)","Grains & Staples",232,265,240,70,pack
+KIR-002,"India Gate Basmati Rice (5kg)","Grains & Staples",455,520,165,50,pack
+KIR-003,"Fortune Kachi Ghani Mustard Oil (1L)","Cooking Oil",138,158,210,65,bottle
+KIR-004,"Tata Salt Vacuum Evaporated (1kg)","Essentials",23,28,360,90,pack
+KIR-005,"Amul Taaza Toned Milk (500ml)","Dairy",25,28,55,70,pouch
+KIR-006,"Amul Pasteurised Butter (100g)","Dairy",53,60,180,50,pack
+KIR-007,"Maggi 2-Minute Noodles (4-Pack)","Instant Food",47,56,42,55,pack
+KIR-008,"Parle-G Gold Biscuits (Family Pack)","Snacks",16,20,420,100,pack
+KIR-009,"Tata Tea Gold (250g)","Beverages",132,155,200,55,pack
+KIR-010,"Toor Dal Arhar Premium (1kg)","Pulses & Dal",145,168,190,55,kg
+KIR-011,"Madhur Pure Sugar (1kg)","Essentials",41,48,340,90,kg
+KIR-012,"Surf Excel Easy Wash (1kg)","Cleaning",120,142,185,50,pack
+KIR-013,"Dettol Original Bathing Soap (4-Pack)","Personal Care",135,160,160,45,pack
+KIR-014,"Colgate Strong Teeth (200g)","Personal Care",98,118,200,55,tube
+KIR-015,"Britannia Whole Wheat Bread","Bakery",42,50,34,45,pack
+KIR-016,"Haldiram Aloo Bhujia (200g)","Snacks",45,55,230,60,pack
+KIR-017,"MDH Haldi / Turmeric Powder (200g)","Spices",62,78,210,55,pack
+KIR-018,"Patanjali Cow Ghee (500ml)","Dairy",305,345,135,40,jar
+KIR-019,"Coca-Cola Cold Drink (750ml)","Beverages",36,45,290,75,bottle
+KIR-020,"Vim Dishwash Liquid Gel (500ml)","Cleaning",96,115,190,55,bottle
+DAI-001,"Mother Dairy Full Cream Milk (1L)","Dairy",59,66,65,25,pouch
+DAI-002,"Amul Gold Full Cream Milk (500ml)","Dairy",30,34,80,30,pouch
+DAI-003,"Amul Malai Fresh Paneer (200g)","Dairy",78,92,45,15,pack
+DAI-004,"Mother Dairy Malai Paneer (200g)","Dairy",76,90,40,15,pack
+DAI-005,"Milky Mist Fresh Paneer (200g)","Dairy",82,98,35,12,pack
+DAI-006,"Amul Processed Cheese Slices (200g)","Dairy",125,145,50,15,pack
+DAI-007,"Britannia Cheese Block (200g)","Dairy",122,142,40,12,pack
+DAI-008,"Go Mozzarella Pizza Cheese (200g)","Dairy",118,138,32,10,pack
+DAI-009,"Amul Masti Dahi Cup (400g)","Dairy",30,36,60,20,cup
+DAI-010,"Mother Dairy Classic Curd (400g)","Dairy",29,35,55,20,cup
+DAI-011,"Amul Masti Spiced Buttermilk / Chaas (200ml)","Dairy",12,15,110,30,pack
+BEV-001,"Coca-Cola Can (300ml)","Aerated Drinks",32,40,90,25,can
+BEV-002,"Coca-Cola Family Bottle (2.25L)","Aerated Drinks",82,99,55,18,bottle
+BEV-003,"Pepsi Cold Drink (750ml)","Aerated Drinks",34,42,85,25,bottle
+BEV-004,"Pepsi Party Pack (2.25L)","Aerated Drinks",80,98,50,15,bottle
+BEV-005,"Thums Up Strong (750ml)","Aerated Drinks",35,45,95,25,bottle
+BEV-006,"Thums Up Jumbo (2.25L)","Aerated Drinks",84,100,48,15,bottle
+BEV-007,"Sprite Lemon-Lime (750ml)","Aerated Drinks",34,42,80,25,bottle
+BEV-008,"Sprite Family Pack (1.25L)","Aerated Drinks",58,70,60,20,bottle
+BEV-009,"Fanta Orange (750ml)","Aerated Drinks",34,42,70,20,bottle
+BEV-010,"Limca Lime & Lemoni (750ml)","Aerated Drinks",34,42,65,20,bottle
+BEV-011,"Maaza Mango Drink (1.2L)","Aerated Drinks",62,75,75,20,bottle
+BEV-012,"Real Mixed Fruit Juice (1L)","Beverages",96,120,55,18,pack
+SNK-001,"Lays Classic Salted Chips (50g)","Snacks",16,20,140,40,pack
+SNK-002,"Lays India Magic Masala (50g)","Snacks",16,20,150,40,pack
+SNK-003,"Lays American Style Cream & Onion (50g)","Snacks",16,20,120,35,pack
+SNK-004,"Kurkure Masala Munch (82g)","Snacks",16,20,135,40,pack
+SNK-005,"Kurkure Green Chutney Rajasthani (82g)","Snacks",16,20,100,30,pack
+SNK-006,"Haldiram Moong Dal Namkeen (200g)","Snacks",48,58,85,25,pack
+SNK-007,"Haldiram Khatta Meetha (200g)","Snacks",44,54,90,25,pack
+SNK-008,"Haldiram Navratan Mixture (200g)","Snacks",46,56,80,25,pack
+SNK-009,"Bikaji Bikaneri Bhujia (400g)","Snacks",92,112,65,20,pack
+SNK-010,"Bingo Mad Angles Achaari Masti (72g)","Snacks",16,20,110,30,pack
+SNK-011,"Britannia Good Day Butter Cookies (200g)","Snacks",32,40,105,30,pack
+SNK-012,"Britannia Bourbon Chocolate Biscuit (150g)","Snacks",30,38,95,25,pack
+SNK-013,"Britannia Marie Gold (250g)","Snacks",28,35,110,30,pack
+SNK-014,"Cadbury Oreo Vanilla Creme (120g)","Snacks",28,35,90,25,pack
+SNK-015,"Parle Hide & Seek Chocolate Chip (120g)","Snacks",29,35,85,25,pack
+SNK-016,"Parle Monaco Salted Biscuits (200g)","Snacks",26,32,95,25,pack
+SNK-017,"Sunfeast YiPPee Magic Masala Noodles (4-Pack)","Instant Food",46,56,75,20,pack
+SNK-018,"ACT II Butter Lovers Popcorn (90g)","Snacks",28,35,80,20,pack
+VEG-001,"Fresh Potato / Aloo (1kg)","Vegetables",24,32,120,35,kg
+VEG-002,"Fresh Onion / Pyaz (1kg)","Vegetables",32,42,110,35,kg
+VEG-003,"Fresh Hybrid Tomato / Tamatar (1kg)","Vegetables",34,45,85,25,kg
+VEG-004,"Green Chilli / Hari Mirch (250g)","Vegetables",14,20,55,15,pack
+VEG-005,"Fresh Ginger / Adrak (250g)","Vegetables",28,38,50,15,pack
+VEG-006,"Fresh Garlic / Lahsun (250g)","Vegetables",42,55,48,15,pack
+VEG-007,"Fresh Carrot / Gajar (500g)","Vegetables",22,30,60,18,pack
+VEG-008,"Fresh Cauliflower / Phool Gobhi (1 pc)","Vegetables",28,38,45,15,pc
+VEG-009,"Fresh Ladyfinger / Bhindi (500g)","Vegetables",26,36,50,15,pack
+VEG-010,"Green Capsicum / Shimla Mirch (500g)","Vegetables",30,42,45,15,pack
+VEG-011,"Fresh Spinach / Palak Bunch","Vegetables",15,22,40,15,bunch
+VEG-012,"Fresh Coriander / Dhania Bunch","Vegetables",8,15,60,20,bunch
+FRT-001,"Robusta Banana / Kela (1 Dozen)","Fruits",42,55,55,15,dozen
+FRT-002,"Shimla Red Apple (1kg)","Fruits",135,165,45,12,kg
+FRT-003,"Nagpur Juicy Oranges (1kg)","Fruits",68,88,50,15,kg
+FRT-004,"Fresh Pomegranate / Anar (1kg)","Fruits",145,180,38,12,kg
+FRT-005,"Ripe Papaya / Papita (1 pc)","Fruits",45,60,35,10,pc
+FRT-006,"Green Seedless Grapes (500g)","Fruits",52,68,42,12,pack
+FRT-007,"Fresh Guava / Amrood (1kg)","Fruits",55,72,40,12,kg
+FRT-008,"Fresh Watermelon / Tarbooz (1 pc)","Fruits",58,78,30,10,pc
+STP-001,"Pillsbury Chakki Fresh Atta (5kg)","Grains & Staples",228,260,85,25,pack
+STP-002,"Daawat Rozana Super Basmati Rice (5kg)","Grains & Staples",395,455,70,20,pack
+STP-003,"Sona Masoori Everyday Rice (5kg)","Grains & Staples",285,330,80,25,pack
+STP-004,"Seedless Tamarind / Imli (500g)","Essentials",88,110,55,15,pack
+STP-005,"Tata Sampann Moong Dal (1kg)","Pulses & Dal",138,162,75,20,kg
+STP-006,"Tata Sampann Chana Dal (1kg)","Pulses & Dal",98,118,80,20,kg
+STP-007,"Rajdhani Besan / Gram Flour (1kg)","Grains & Staples",92,112,70,20,pack
+STP-008,"Thick Poha / Flattened Rice (1kg)","Grains & Staples",54,68,85,25,pack
+STP-009,"Organic Jaggery / Desi Gud (1kg)","Essentials",72,90,60,18,pack
+SPC-001,"Everest Tikhalal Red Chilli Powder (200g)","Spices",86,105,75,20,pack
+SPC-002,"MDH Dhania / Coriander Powder (200g)","Spices",64,80,80,20,pack
+SPC-003,"Everest Garam Masala (100g)","Spices",76,94,85,25,pack
+SPC-004,"Whole Cumin Seeds / Jeera (200g)","Spices",115,140,65,18,pack
+SPC-005,"Mustard Seeds / Rai Small (200g)","Spices",38,48,75,20,pack
+SPC-006,"Everest Hing / Asafoetida (50g)","Spices",78,95,60,18,jar
+SPC-007,"MDH Chunky Chaat Masala (100g)","Spices",68,84,70,20,pack
+SPC-008,"Everest Sambhar Masala (100g)","Spices",66,82,65,20,pack

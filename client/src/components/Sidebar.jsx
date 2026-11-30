@@ -117,7 +117,7 @@ export default function Sidebar() {
             </div>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: '0.86rem', fontWeight: 700, color: 'white', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {shop?.name || 'My Store'}
+                {shop?.name || 'Ratnadeep'}
               </div>
               <div style={{ fontSize: '0.72rem', color: '#34d399', fontWeight: 600 }}>
                 Store Owner
@@ -126,18 +126,11 @@ export default function Sidebar() {
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <button
-            onClick={toggleLanguage}
-            className="btn btn-secondary btn-sm"
-            style={{ padding: '9px', fontSize: '0.78rem', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontWeight: 700 }}
-          >
-            <Globe size={15} /> English 🇬🇧
-          </button>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8 }}>
           <button
             onClick={() => { logout(); navigate('/onboarding'); }}
             className="btn btn-secondary btn-sm"
-            style={{ padding: '9px', fontSize: '0.78rem', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, color: '#f43f5e', background: 'rgba(244,63,94,0.12)', fontWeight: 700 }}
+            style={{ padding: '9px', fontSize: '0.78rem', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, color: '#f43f5e', background: 'rgba(244,63,94,0.12)', fontWeight: 700, width: '100%' }}
           >
             <LogOut size={15} /> Logout
           </button>

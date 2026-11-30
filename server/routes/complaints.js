@@ -12,7 +12,7 @@ async function getSuggestedReply(customer, issue, shopName) {
   try {
     if (process.env.GEMINI_API_KEY) {
       const genAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-      const prompt = `You are a polite, helpful Indian shopkeeper (${shopName || 'Antarya Kirana'}). A customer named "${customer}" has a complaint: "${issue}". Write a brief, warm, polite suggested SMS/WhatsApp reply in simple Hindi-English mix (Hinglish) with folded hands emoji 🙏 offering a solution or discount. Keep under 30 words.`;
+      const prompt = `You are a polite, helpful Indian shopkeeper (${shopName || 'Ratnadeep'}). A customer named "${customer}" has a complaint: "${issue}". Write a brief, warm, polite suggested SMS/WhatsApp reply in simple Hindi-English mix (Hinglish) with folded hands emoji 🙏 offering a solution or discount. Keep under 30 words.`;
       const result = await genAI.models.generateContent({
         model: 'gemini-2.5-flash',
         contents: [{ role: 'user', parts: [{ text: prompt }] }],

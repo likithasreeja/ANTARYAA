@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { QRCodeCanvas } from 'qrcode.react';
 import { useNavigate } from 'react-router-dom';
 import { 
   QrCode, ArrowLeft, Download, Maximize2, CheckCircle2, Clock, 
@@ -61,6 +62,23 @@ export default function PaymentManager() {
   const [imageError, setImageError] = useState(false);
   const QR_IMAGE_PATH = '/images/payment-qr.jpeg';
 
+  // Standee QR carries the amount typed in the request form. Until the server
+  // reports a real merchant UPI ID, the saved QR image is shown instead.
+  const [merchant, setMerchant] = useState(null);
+  const standeeQrRef = useRef(null);
+  useEffect(() => {
+    api.getProviderStatus().then(setMerchant).catch(() => setMerchant(null));
+  }, []);
+
+  const standeeAmount = Number(customAmount) > 0 ? Math.round(Number(customAmount)) : 0;
+  const merchantVpa = merchant?.merchantVpa && merchant.merchantVpa !== 'payments@antarya'
+    ? merchant.merchantVpa
+    : null;
+  const standeeUpiUrl = merchantVpa
+    ? `upi://pay?pa=${merchantVpa}&pn=${encodeURIComponent(merchant.merchantName || '')}`
+      + `${standeeAmount ? `&am=${standeeAmount}` : ''}&cu=INR`
+    : null;
+
   useEffect(() => {
     loadPaymentData();
   }, []);
@@ -92,6 +110,14 @@ export default function PaymentManager() {
   };
 
   const handleDownloadQR = async () => {
+    const canvas = standeeQrRef.current;
+    if (canvas) {
+      const link = document.createElement('a');
+      link.href = canvas.toDataURL('image/png');
+      link.download = `UPI_QR_${standeeAmount || 'any_amount'}.png`;
+      link.click();
+      return;
+    }
     try {
       const response = await fetch(QR_IMAGE_PATH);
       if (!response.ok) throw new Error('Failed to fetch image');
@@ -397,7 +423,9 @@ export default function PaymentManager() {
               </h3>
             </div>
             <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: '0 0 16px', maxWidth: 320 }}>
-              Permanent shop counter QR. For dynamic customer bills with instant status notifications, use the request creator on the right.
+              {standeeUpiUrl
+                ? 'This QR follows the amount on the right. To record and track the payment, use the Open Dynamic QR button.'
+                : 'Permanent shop counter QR. For dynamic customer bills with instant status notifications, use the request creator on the right.'}
             </p>
 
             <div style={{
@@ -414,7 +442,24 @@ export default function PaymentManager() {
               minHeight: 280,
               marginBottom: 16
             }}>
-              {!imageError ? (
+              {standeeUpiUrl ? (
+                <>
+                  <QRCodeCanvas
+                    ref={standeeQrRef}
+                    value={standeeUpiUrl}
+                    size={480}
+                    level="M"
+                    marginSize={2}
+                    style={{ width: '100%', height: 'auto', maxWidth: 240 }}
+                  />
+                  <div style={{ marginTop: 8, fontSize: '1.2rem', fontWeight: 900, color: '#0f172a' }}>
+                    {standeeAmount ? `Pay ₹${standeeAmount.toLocaleString('en-IN')}` : 'Enter any amount'}
+                  </div>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#0f172a' }}>
+                    {merchant.merchantName}
+                  </div>
+                </>
+              ) : !imageError ? (
                 <img
                   src={QR_IMAGE_PATH}
                   alt="Store UPI QR Code"
@@ -443,7 +488,7 @@ export default function PaymentManager() {
               )}
 
               <div style={{ marginTop: 12, fontSize: '0.7rem', fontWeight: 700, color: '#475569' }}>
-                UPI ID: merchant@upi • All UPI Apps Supported
+                UPI ID: {merchantVpa || 'shown on the QR image'} • All UPI Apps Supported
               </div>
             </div>
 
