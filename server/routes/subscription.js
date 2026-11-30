@@ -1,6 +1,6 @@
 const express = require('express');
 const { db } = require('../db');
-const { authMiddleware } = require('../middleware');
+const { authMiddleware } = require('../authMiddleware');
 const billing = require('../services/subscriptionBilling');
 
 const router = express.Router();

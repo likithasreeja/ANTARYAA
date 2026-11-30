@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const axios = require('axios');
 const { v4: uuidv4 } = require('uuid');
 const { db } = require('../db');
-const { authMiddleware } = require('../middleware');
+const { authMiddleware } = require('../authMiddleware');
 
 const router = express.Router();
 router.use(authMiddleware);

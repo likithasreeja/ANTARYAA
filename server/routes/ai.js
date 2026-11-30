@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { GoogleGenAI } = require('@google/genai');
-const { authMiddleware: authenticate } = require('../middleware');
+const { authMiddleware: authenticate } = require('../authMiddleware');
 const db = require('../db').db;
 
 // ============================================
