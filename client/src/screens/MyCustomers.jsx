@@ -29,6 +29,7 @@ export default function MyCustomers() {
   const [activeTab, setActiveTab] = useState('list'); // 'list' | 'analytics' | 'segmentation'
   const [qrModalCustomer, setQrModalCustomer] = useState(null);
   const customerListViewTracked = useRef(false);
+  const customerLoadVersion = useRef(0);
   const importInputRef = useRef(null);
   const [importProgress, setImportProgress] = useState('');
 
@@ -74,13 +75,51 @@ export default function MyCustomers() {
     loadAllCustomerData();
   }, []);
 
+  useEffect(() => {
+    if (loading) return;
+
+    const version = customerLoadVersion.current;
+    let disposed = false;
+    let refreshing = false;
+
+    const refreshCustomerData = async () => {
+      if (refreshing || document.hidden || version !== customerLoadVersion.current) return;
+      refreshing = true;
+      try {
+        const [list, charts] = await Promise.all([
+          api.getCustomers({ sort: 'recent' }),
+          activeTab === 'list' ? null : api.getCustomerAnalytics().catch(() => null)
+        ]);
+        if (!disposed && version === customerLoadVersion.current) {
+          setCustomers(list);
+          if (charts) setAnalytics(charts);
+        }
+      } catch (err) {
+        if (!disposed) console.error('Error refreshing customers:', err);
+      } finally {
+        refreshing = false;
+      }
+    };
+
+    if (activeTab !== 'list') refreshCustomerData();
+    const timer = window.setInterval(refreshCustomerData, 3000);
+    document.addEventListener('visibilitychange', refreshCustomerData);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshCustomerData);
+    };
+  }, [loading, activeTab]);
+
   const loadAllCustomerData = async () => {
+    const version = ++customerLoadVersion.current;
     setLoading(true);
     try {
       const [custList, analyticsData] = await Promise.all([
-        api.getCustomers(),
+        api.getCustomers({ sort: 'recent' }),
         api.getCustomerAnalytics().catch(() => null)
       ]);
+      if (version !== customerLoadVersion.current) return;
       setCustomers(custList || []);
       setAnalytics(analyticsData);
       if (!customerListViewTracked.current) {
@@ -88,10 +127,12 @@ export default function MyCustomers() {
         trackEvent('customer_list_viewed', { customer_count: (custList || []).length });
       }
     } catch (err) {
+      if (version !== customerLoadVersion.current) return;
       console.error('Error loading customer data:', err);
       showToast('Error loading customers', 'error');
+    } finally {
+      if (version === customerLoadVersion.current) setLoading(false);
     }
-    setLoading(false);
   };
 
   const handleLoadDemoCustomers = async () => {
@@ -343,7 +384,7 @@ export default function MyCustomers() {
   const computedAov = totalCustOrders > 0 ? Math.round(totalCustRevenue / totalCustOrders) : 0;
   const computedTxPerCust = customers.length > 0 ? (totalCustOrders / customers.length).toFixed(1) : '0';
 
-  const summary = analytics?.summary || {
+  const summary = {
     totalCustomers: customers.length,
     activeCustomers: customers.filter(c => c.status === 'Active').length,
     newCustomers: customers.filter(c => c.customerType === 'New').length,

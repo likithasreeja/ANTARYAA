@@ -1,6 +1,7 @@
 const express = require('express');
 const { createClient } = require('@supabase/supabase-js');
-const { syncPosSale } = require('../services/posSync');
+const { authMiddleware } = require('../authMiddleware');
+const { findPosShop, syncPosSale } = require('../services/posSync');
 
 const router = express.Router();
 
@@ -408,11 +409,27 @@ router.post('/restock', async (req, res) => {
 });
 
 // POST /api/live/bill — COUNTER POS: Bill customer & deduct stock in real time
-router.post('/bill', async (req, res) => {
+router.post('/bill', (req, res, next) => {
+  const { source = 'COUNTER_POS', simulated } = req.body || {};
+  if (source === 'COUNTER_POS' && !simulated && req.headers?.authorization !== undefined) {
+    return authMiddleware(req, res, next);
+  }
+  next();
+}, async (req, res) => {
   try {
     const { counterId = 'Counter 1', cashierName = 'Counter Staff', customerName = 'Walk-in Customer', paymentMode = 'UPI', items = [], source = 'COUNTER_POS' } = req.body;
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'At least one item is required to create a bill' });
+    }
+
+    let ownerShop;
+    if (source === 'COUNTER_POS' && !req.body.simulated) {
+      ownerShop = await findPosShop(req.shopId);
+      if (!ownerShop) {
+        return res.status(req.shopId ? 404 : 401).json({
+          error: req.shopId ? 'The owner account no longer exists' : 'Sign in to the Owner Portal before billing'
+        });
+      }
     }
 
     const useSupabase = await isSupabaseReady();
@@ -493,9 +510,10 @@ router.post('/bill', async (req, res) => {
     // Real counter bills (not simulated ones) also go to the owner's account.
     // A failure here must not fail a bill that has already deducted stock.
     const syncToAccount = async () => {
-      if (source !== 'COUNTER_POS' || req.body.simulated) return undefined;
+      if (!ownerShop) return undefined;
       try {
         return await syncPosSale({
+          shop: ownerShop,
           lines: soldLines,
           amount: totalAmount,
           paymentMode,
@@ -504,7 +522,7 @@ router.post('/bill', async (req, res) => {
         });
       } catch (syncError) {
         console.error('Counter POS account sync failed:', syncError.message);
-        return { synced: false, reason: 'Could not save to the owner account' };
+        return { synced: false, reason: 'Could not save the bill to Customers CRM' };
       }
     };
 

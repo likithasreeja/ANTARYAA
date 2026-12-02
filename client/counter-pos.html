@@ -172,7 +172,7 @@
         <option value="Counter 1">Counter 1 — Ramesh</option>
         <option value="Counter 2">Counter 2 — Sunita</option>
       </select>
-      <a href="http://localhost:5173/dashboard" target="_blank" style="color:#60a5fa; font-size:0.85rem; font-weight:700; text-decoration:none;">Owner Portal ↗</a>
+      <a id="ownerPortalLink" href="/dashboard" target="_blank" rel="noreferrer" style="color:#60a5fa; font-size:0.85rem; font-weight:700; text-decoration:none;">Owner Portal ↗</a>
     </div>
   </header>
 
@@ -196,15 +196,16 @@
         </select>
         <button id="quickAddBtn" class="btn-secondary" style="padding:8px 12px;" type="button">Add</button>
       </div>
-      <div style="display:flex; gap:8px; margin-bottom:12px;">
-        <input id="customerName" type="text" placeholder="Customer Name (optional)" style="flex:1; min-width:0" />
-        <input id="customerPhone" type="tel" maxlength="10" placeholder="Phone (optional)" style="flex:1; min-width:0" />
+      <div style="display:flex; gap:8px; margin-bottom:4px;">
+        <input id="customerName" type="text" placeholder="Customer name" aria-label="Customer name" aria-describedby="customerHelp" style="flex:1; min-width:0" />
+        <input id="customerPhone" type="tel" maxlength="10" placeholder="Phone" aria-label="Customer phone" aria-describedby="customerHelp" style="flex:1; min-width:0" />
         <select id="paymentMode">
           <option value="UPI">UPI</option>
           <option value="Cash">Cash</option>
           <option value="Card">Card</option>
         </select>
       </div>
+      <p id="customerHelp" style="font-size:0.78rem; color:var(--muted); margin:0 0 12px;">Enter a name or phone to save this buyer to Customers CRM. Leave both blank for a walk-in sale.</p>
       <div id="cartItems" class="cart-items">
         <div style="color:var(--muted); font-size:0.85rem; text-align:center; padding:20px 0;">
           Search, scan a barcode, or click any item to add to bill
@@ -217,6 +218,7 @@
       <button id="billBtn" class="btn-primary" disabled>Generate Bill &amp; Deduct Stock</button>
       <div id="lastBillCard" style="display:none; margin-top:12px; padding:12px; border-radius:10px; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.4);">
         <div id="lastBillSummary" style="font-size:0.85rem; font-weight:700; color:#10b981; margin-bottom:8px;"></div>
+        <div id="lastBillAccountStatus" role="status" style="font-size:0.85rem; margin-bottom:8px;" hidden></div>
         <button id="downloadDocBtn" class="btn-doc" style="margin-top:0;" type="button">📄 Download Customer Bill (.doc)</button>
       </div>
     </aside>
@@ -249,10 +251,17 @@
 
   <div id="toast" class="toast"></div>
 
-  <script>
-    const API_BASE = 'http://localhost:5001/api/live';
+  <script type="module">
+    const standalone = !import.meta.env;
+    const API_BASE = (standalone
+      ? 'http://localhost:5001/api'
+      : import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '') + '/live';
+    if (standalone) {
+      document.getElementById('ownerPortalLink').href = 'http://localhost:5173/dashboard';
+    }
     let products = [];
     let cart = {};
+    let billing = false;
     let lastCompletedSale = null;
     let mediaStream = null;
     let scanTimer = null;
@@ -271,12 +280,18 @@
     const scannerStatus = document.getElementById('scannerStatus');
     const manualSkuInput = document.getElementById('manualSkuInput');
 
+    function escapeHtml(value) {
+      const span = document.createElement('span');
+      span.textContent = value;
+      return span.innerHTML;
+    }
+
     function downloadOrderDoc(sale) {
       if (!sale) return;
       const itemsRows = (sale.items_json || []).map((item, idx) => `
         <tr>
           <td style="border:1px solid #ccc; padding:6px;">${idx + 1}</td>
-          <td style="border:1px solid #ccc; padding:6px;">${item.name}</td>
+          <td style="border:1px solid #ccc; padding:6px;">${escapeHtml(item.name)}</td>
           <td style="border:1px solid #ccc; padding:6px; text-align:center;">${item.qty}</td>
           <td style="border:1px solid #ccc; padding:6px; text-align:right;">Rs. ${item.price}</td>
           <td style="border:1px solid #ccc; padding:6px; text-align:right;">Rs. ${item.total}</td>
@@ -293,9 +308,9 @@
           <p>
             <strong>Bill No:</strong> #${sale.id}<br/>
             <strong>Date &amp; Time:</strong> ${new Date(sale.created_at).toLocaleString()}<br/>
-            <strong>Billing Terminal:</strong> ${sale.counter_id} (${sale.cashier_name || 'Staff'})<br/>
-            <strong>Customer:</strong> ${sale.customer_name || 'Walk-in Customer'}<br/>
-            <strong>Payment Mode:</strong> ${sale.payment_mode}
+            <strong>Billing Terminal:</strong> ${escapeHtml(sale.counter_id)} (${escapeHtml(sale.cashier_name || 'Staff')})<br/>
+            <strong>Customer:</strong> ${escapeHtml(sale.customer_name || 'Walk-in Customer')}<br/>
+            <strong>Payment Mode:</strong> ${escapeHtml(sale.payment_mode)}
           </p>
           <table style="width:100%; border-collapse:collapse; margin-top:12px;">
             <thead>
@@ -381,6 +396,7 @@
     const quickAddSelect = document.getElementById('quickAddSelect');
     const lastBillCard = document.getElementById('lastBillCard');
     const lastBillSummary = document.getElementById('lastBillSummary');
+    const lastBillAccountStatus = document.getElementById('lastBillAccountStatus');
     document.getElementById('quickAddBtn').addEventListener('click', () => {
       const id = Number(quickAddSelect.value);
       if (id) {
@@ -403,15 +419,16 @@
     async function loadProducts() {
       try {
         const res = await fetch(`${API_BASE}/products`);
+        if (!res.ok) throw new Error('Inventory unavailable');
         const json = await res.json();
         products = json.products || [];
         renderProducts();
         const prevVal = quickAddSelect.value;
         quickAddSelect.innerHTML = '<option value="">+ Search / Choose Item to Add...</option>' +
-          products.map(p => `<option value="${p.id}" ${p.quantity <= 0 ? 'disabled' : ''}>${p.sku} — ${p.name} (₹${p.selling_price} | ${p.quantity} left)</option>`).join('');
+          products.map(p => `<option value="${Number(p.id)}" ${p.quantity <= 0 ? 'disabled' : ''}>${escapeHtml(p.sku)} — ${escapeHtml(p.name)} (₹${Number(p.selling_price)} | ${Number(p.quantity)} left)</option>`).join('');
         quickAddSelect.value = prevVal;
       } catch (err) {
-        gridEl.innerHTML = '<div style="color:#f87171">Cannot reach Antarya API (port 5001).</div>';
+        gridEl.innerHTML = '<div style="color:#f87171">Cannot load inventory from the Antarya API.</div>';
       }
     }
 
@@ -424,15 +441,15 @@
         const out = Number(p.quantity) <= 0;
         const low = Number(p.quantity) <= Number(p.min_stock);
         return `
-          <div class="product-card ${out ? 'out' : ''}" onclick="${out ? '' : `addToCart(${p.id})`}">
+          <div class="product-card ${out ? 'out' : ''}" onclick="${out ? '' : `addToCart(${Number(p.id)})`}">
             <div>
-              <div style="font-size:1.5rem; margin-bottom:4px;">${p.emoji || '📦'}</div>
-              <div class="p-name">${p.name}</div>
-              <div class="p-cat">${p.category}</div>
+              <div style="font-size:1.5rem; margin-bottom:4px;">${escapeHtml(p.emoji || '📦')}</div>
+              <div class="p-name">${escapeHtml(p.name)}</div>
+              <div class="p-cat">${escapeHtml(p.category)}</div>
             </div>
             <div class="p-bottom">
-              <span class="p-price">₹${p.selling_price}</span>
-              <span class="p-stock ${low ? 'low' : 'ok'}">${p.quantity} left</span>
+              <span class="p-price">₹${Number(p.selling_price)}</span>
+              <span class="p-stock ${low ? 'low' : 'ok'}">${Number(p.quantity)} left</span>
             </div>
           </div>
         `;
@@ -474,8 +491,8 @@
         return `
           <div class="cart-row">
             <div>
-              <div style="font-weight:700">${product.emoji} ${product.name}</div>
-              <div style="color:var(--muted); font-size:0.78rem">₹${product.selling_price} × ${qty} = ₹${line}</div>
+              <div style="font-weight:700">${escapeHtml(product.emoji)} ${escapeHtml(product.name)}</div>
+              <div style="color:var(--muted); font-size:0.78rem">₹${Number(product.selling_price)} × ${qty} = ₹${line}</div>
             </div>
             <div class="qty-btns">
               <button onclick="changeQty(${product.id}, -1)">-</button>
@@ -486,23 +503,31 @@
         `;
       }).join('');
       totalEl.textContent = `₹${total}`;
-      billBtn.disabled = false;
+      billBtn.disabled = billing;
     }
 
     billBtn.addEventListener('click', async () => {
       const entries = Object.values(cart);
-      if (entries.length === 0) return;
+      if (billing || entries.length === 0) return;
+      const token = standalone ? null : localStorage.getItem('antarya_token');
+      if (!standalone && !token) {
+        showToast('Sign in to the Owner Portal before billing.', true);
+        return;
+      }
       const customerPhone = document.getElementById('customerPhone').value.trim();
       if (customerPhone && !/^\d{10}$/.test(customerPhone)) {
         showToast('Enter a 10-digit phone number, or leave it empty', true);
         return;
       }
+      billing = true;
       billBtn.disabled = true;
       billBtn.textContent = 'Billing & Deducting Stock...';
       try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
         const res = await fetch(`${API_BASE}/bill`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             counterId: counterSelect.value,
             cashierName: counterSelect.options[counterSelect.selectedIndex].text,
@@ -514,10 +539,17 @@
           }),
         });
         const data = await res.json();
+        if (res.status === 401) throw new Error('Sign in to the Owner Portal before billing.');
         if (!res.ok) throw new Error(data.error || 'Billing failed');
         lastCompletedSale = data.sale;
+        const accountNote = !data.account ? ''
+          : !data.account.synced ? `⚠️ ${data.account.reason}.`
+          : data.account.customerName ? `Saved ${data.account.customerName} to Customers CRM.`
+          : 'Recorded as a walk-in sale.';
         lastBillCard.style.display = 'block';
         lastBillSummary.textContent = `✅ Bill #${data.sale.id} Generated (₹${data.sale.total_amount} • ${data.sale.payment_mode})`;
+        lastBillAccountStatus.textContent = accountNote;
+        lastBillAccountStatus.hidden = !accountNote;
         downloadDocBtn.textContent = `📄 Download Bill #${data.sale.id} (.doc)`;
         downloadOrderDoc(data.sale);
         cart = {};
@@ -528,13 +560,11 @@
         const alertNote = data.lowStockTriggered && data.lowStockTriggered.length > 0
           ? ` ⚠️ Low stock alert sent to Owner PC!`
           : '';
-        const accountNote = !data.account ? ''
-          : data.account.synced ? ` Saved to ${data.account.shopName} account.`
-          : ` ⚠️ Not saved to CRM: ${data.account.reason}.`;
-        showToast(`Bill ₹${data.sale.total_amount} completed! Stock deducted.${accountNote}${alertNote}`);
+        showToast(`Bill ₹${data.sale.total_amount} completed! Stock deducted.${accountNote ? ' ' + accountNote : ''}${alertNote}`, data.account?.synced === false);
       } catch (err) {
         showToast(err.message, true);
       } finally {
+        billing = false;
         billBtn.textContent = 'Generate Bill & Deduct Stock';
         renderCart();
       }

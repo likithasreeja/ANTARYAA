@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = process.env.POS_PORT || 5175;
-const INDEX_PATH = path.join(__dirname, 'index.html');
+const INDEX_PATH = path.join(__dirname, '..', 'client', 'counter-pos.html');
 
 const server = http.createServer((req, res) => {
   fs.readFile(INDEX_PATH, (err, content) => {

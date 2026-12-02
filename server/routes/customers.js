@@ -10,8 +10,11 @@ router.use(authMiddleware);
 // GET /api/customers - All customers for shop with search, filter, and optional pagination
 router.get('/', async (req, res) => {
   try {
-    const { segment, status, search, page, limit, paginated } = req.query;
+    const { segment, status, search, page, limit, paginated, sort } = req.query;
     const filter = { shopId: req.shopId };
+    const order = sort === 'recent'
+      ? { lastVisit: -1, createdAt: -1, _id: 1 }
+      : { totalSpent: -1, createdAt: -1 };
 
     if (segment && segment !== 'all') {
       filter.customerType = segment;
@@ -35,7 +38,7 @@ router.get('/', async (req, res) => {
       const pageNum = Math.max(1, Number(page) || 1);
       const limitNum = Math.max(1, Number(limit) || 20);
       const customers = await db.customers.find(filter)
-        .sort({ totalSpent: -1, createdAt: -1 })
+        .sort(order)
         .skip((pageNum - 1) * limitNum)
         .limit(limitNum);
       return res.json({
@@ -46,7 +49,7 @@ router.get('/', async (req, res) => {
       });
     }
 
-    const customers = await db.customers.find(filter).sort({ totalSpent: -1, createdAt: -1 });
+    const customers = await db.customers.find(filter).sort(order);
     res.json(customers);
   } catch (err) {
     console.error('Get customers error:', err);

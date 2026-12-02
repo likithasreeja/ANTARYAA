@@ -153,7 +153,7 @@ export default function Dashboard() {
             {autoSim ? <><Pause size={16} /> Pause Live Stream</> : <><Play size={16} /> Live Counter Stream</>}
           </button>
           <a
-            href="http://localhost:5175"
+            href="/counter-pos.html"
             target="_blank"
             rel="noreferrer"
             style={{

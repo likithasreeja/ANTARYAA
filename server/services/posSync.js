@@ -9,9 +9,10 @@ const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const exactName = value => new RegExp(`^${escapeRegex(value)}$`, 'i');
 const lastTenDigits = value => String(value || '').replace(/\D/g, '').slice(-10);
 
-// The POS has no login, so the target account comes from configuration.
-// Matching by shop name is for local use only: production needs POS_SHOP_PHONE.
-async function findPosShop() {
+async function findPosShop(shopId) {
+  if (shopId) return db.shops.findOne({ id: shopId });
+
+  // The standalone terminal can still use its configured shop.
   const phone = (process.env.POS_SHOP_PHONE || '').trim();
   if (phone) return db.shops.findOne({ phone });
   if (process.env.NODE_ENV === 'production') return null;
@@ -93,9 +94,7 @@ async function recordVisit(customer, amount) {
 }
 
 // lines: [{ product, qty }]
-async function syncPosSale({ lines, amount, paymentMode, customerName, customerPhone }) {
-  const shop = await findPosShop();
-  if (!shop) return { synced: false, reason: 'No single owner account found for the Counter POS' };
+async function syncPosSale({ shop, lines, amount, paymentMode, customerName, customerPhone }) {
   if (lines.length === 0) return { synced: false, reason: 'No items billed' };
 
   const items = [];
@@ -132,4 +131,4 @@ async function syncPosSale({ lines, amount, paymentMode, customerName, customerP
   return { synced: true, shopName: shop.name, customerName: customer ? customer.name : null };
 }
 
-module.exports = { syncPosSale };
+module.exports = { findPosShop, syncPosSale };

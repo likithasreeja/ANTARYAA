@@ -92,6 +92,8 @@ npx vercel --prod --yes -b VITE_API_URL=https://YOUR-RENDER-SERVICE.onrender.com
 3. Add a customer and open Payments.
 4. If login fails, the frontend is live but `VITE_API_URL` is missing or still pointing at `/api` on Vercel.
 
+For Counter POS, sign in to the owner dashboard and open **Counter POS** from there. The terminal uses the dashboard session and the same `VITE_API_URL`. Keep **Customers CRM** open with the directory on page one, then complete a bill with a customer name or phone number. The customer moves to the top after the directory refreshes. Leave both fields blank for a walk-in sale.
+
 ## Git root warning
 
 This workspace zip has extra wrapper folders. Create the GitHub repo from **`antarya1-main`**, not from `Downloads`. Then Vercel Root Directory is `client` and Render Root Directory is `server`.
