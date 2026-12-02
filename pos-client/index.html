@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ANTARYA Counter POS — Billing Terminal</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --card-2: #1e293b;
+      --border: #273449;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #2563eb;
+      --green: #10b981;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 24px;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand h1 { margin: 0; font-size: 1.2rem; font-weight: 800; }
+    .badge {
+      font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+      background: rgba(37, 99, 235, 0.2); color: #60a5fa; border: 1px solid rgba(59,130,246,0.4);
+    }
+    .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    select, input {
+      background: var(--card-2); color: var(--text); border: 1px solid var(--border);
+      padding: 8px 12px; border-radius: 8px; font-size: 0.9rem;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 380px;
+      gap: 20px;
+      padding: 20px 24px;
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+    .search-bar { display: flex; gap: 10px; margin-bottom: 16px; }
+    .search-bar input { flex: 1; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 12px;
+    }
+    .product-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      cursor: pointer;
+      transition: transform 0.1s, border-color 0.15s;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .product-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .product-card.out { opacity: 0.45; cursor: not-allowed; }
+    .p-name { font-weight: 700; font-size: 0.9rem; line-height: 1.3; }
+    .p-cat { font-size: 0.75rem; color: var(--muted); }
+    .p-bottom { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
+    .p-price { font-weight: 800; color: var(--green); font-size: 1rem; }
+    .p-stock { font-size: 0.75rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+    .p-stock.ok { background: rgba(16,185,129,0.15); color: var(--green); }
+    .p-stock.low { background: rgba(239,68,68,0.15); color: #f87171; }
+    .cart {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      height: fit-content;
+      position: sticky;
+      top: 20px;
+    }
+    .cart h2 { margin: 0 0 12px; font-size: 1.05rem; }
+    .cart-items { display: flex; flex-direction: column; gap: 10px; max-height: 320px; overflow-y: auto; margin-bottom: 14px; }
+    .cart-row {
+      display: flex; justify-content: space-between; align-items: center;
+      background: var(--card-2); padding: 10px; border-radius: 10px; font-size: 0.85rem;
+    }
+    .qty-btns { display: flex; align-items: center; gap: 6px; }
+    .qty-btns button {
+      width: 24px; height: 24px; border-radius: 6px; border: none;
+      background: var(--border); color: var(--text); font-weight: 700; cursor: pointer;
+    }
+    .total-box {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 1.2rem;
+      font-weight: 800;
+    }
+    .btn-primary {
+      width: 100%;
+      padding: 12px;
+      border-radius: 10px;
+      border: none;
+      background: var(--green);
+      color: #fff;
+      font-size: 0.95rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px;
+      background: #10b981; color: #fff; padding: 12px 18px;
+      border-radius: 10px; font-weight: 700; box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+      display: none; z-index: 999;
+    }
+    .btn-secondary {
+      padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--card-2); color: var(--text); font-weight: 700; cursor: pointer;
+      font-size: 0.88rem;
+    }
+    .btn-doc {
+      width: 100%; margin-top: 10px; padding: 10px; border-radius: 10px;
+      border: 1px solid rgba(59,130,246,0.5); background: rgba(37,99,235,0.18);
+      color: #93c5fd; font-weight: 700; cursor: pointer; font-size: 0.9rem;
+    }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.75);
+      display: none; align-items: center; justify-content: center; z-index: 1000; padding: 16px;
+    }
+    .modal-box {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      width: 100%; max-width: 460px; padding: 20px;
+    }
+    .scanner-video {
+      width: 100%; height: 220px; background: #000; border-radius: 10px;
+      object-fit: cover; margin: 12px 0; border: 2px solid var(--accent);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span style="font-size:1.5rem">🧾</span>
+      <div>
+        <h1>ANTARYA Counter POS — Ratnadeep</h1>
+        <div style="font-size:0.78rem; color:var(--muted)">Billing-Only Terminal • Stock deducts live on Owner PC</div>
+      </div>
+      <span class="badge">● LIVE SYNC</span>
+    </div>
+    <div class="controls">
+      <label style="font-size:0.82rem; color:var(--muted)">Active Billing PC:</label>
+      <select id="counterSelect">
+        <option value="Counter 1">Counter 1 — Ramesh</option>
+        <option value="Counter 2">Counter 2 — Sunita</option>
+      </select>
+      <a href="http://localhost:5173/dashboard" target="_blank" style="color:#60a5fa; font-size:0.85rem; font-weight:700; text-decoration:none;">Owner Portal ↗</a>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section>
+      <div class="search-bar">
+        <input id="searchInput" type="text" placeholder="Search Indian grocery items or SKU (e.g. KIR-001, Atta, Milk...)" />
+        <button id="openScannerBtn" class="btn-secondary" type="button">📷 Scan Barcode / SKU</button>
+      </div>
+      <div id="productGrid" class="grid">Loading live inventory...</div>
+    </section>
+
+    <aside class="cart">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h2 style="margin:0;">Customer Bill (<span id="activeCounterLabel">Counter 1</span>)</h2>
+        <button id="cartScannerBtn" class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" type="button">📷 Scan Barcode</button>
+      </div>
+      <div style="display:flex; gap:8px; margin-bottom:10px;">
+        <select id="quickAddSelect" style="flex:1">
+          <option value="">+ Search / Choose Item to Add...</option>
+        </select>
+        <button id="quickAddBtn" class="btn-secondary" style="padding:8px 12px;" type="button">Add</button>
+      </div>
+      <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <input id="customerName" type="text" placeholder="Customer Name (optional)" style="flex:1; min-width:0" />
+        <input id="customerPhone" type="tel" maxlength="10" placeholder="Phone (optional)" style="flex:1; min-width:0" />
+        <select id="paymentMode">
+          <option value="UPI">UPI</option>
+          <option value="Cash">Cash</option>
+          <option value="Card">Card</option>
+        </select>
+      </div>
+      <div id="cartItems" class="cart-items">
+        <div style="color:var(--muted); font-size:0.85rem; text-align:center; padding:20px 0;">
+          Search, scan a barcode, or click any item to add to bill
+        </div>
+      </div>
+      <div class="total-box">
+        <span>Total Payable</span>
+        <span id="cartTotal">₹0</span>
+      </div>
+      <button id="billBtn" class="btn-primary" disabled>Generate Bill &amp; Deduct Stock</button>
+      <div id="lastBillCard" style="display:none; margin-top:12px; padding:12px; border-radius:10px; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.4);">
+        <div id="lastBillSummary" style="font-size:0.85rem; font-weight:700; color:#10b981; margin-bottom:8px;"></div>
+        <button id="downloadDocBtn" class="btn-doc" style="margin-top:0;" type="button">📄 Download Customer Bill (.doc)</button>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Camera / Barcode Scanner Modal -->
+  <div id="scannerModal" class="modal-backdrop">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="margin:0; font-size:1.05rem;">📷 Camera &amp; Barcode Scanner</h3>
+        <button id="closeScannerBtn" class="btn-secondary" style="padding:4px 10px;">✕</button>
+      </div>
+      <video id="scannerVideo" class="scanner-video" autoplay playsinline muted></video>
+      <div id="scannerStatus" style="font-size:0.8rem; color:var(--muted); margin-bottom:10px;">
+        Point camera at barcode/QR or enter SKU code below (e.g. KIR-001).
+      </div>
+      <div style="display:flex; gap:8px; margin-bottom:10px;">
+        <input id="manualSkuInput" type="text" placeholder="Scan or type SKU (e.g. KIR-001)" style="flex:1" />
+        <button id="manualSkuBtn" class="btn-secondary" type="button">Add Item</button>
+      </div>
+      <div style="font-size:0.75rem; color:var(--muted); margin-bottom:6px;">Quick Barcode Scans:</div>
+      <div style="display:flex; flex-wrap:wrap; gap:6px;">
+        <button class="btn-secondary" style="padding:5px 8px; font-size:0.75rem;" onclick="scanSku('KIR-001')">KIR-001 (Atta)</button>
+        <button class="btn-secondary" style="padding:5px 8px; font-size:0.75rem;" onclick="scanSku('KIR-005')">KIR-005 (Milk)</button>
+        <button class="btn-secondary" style="padding:5px 8px; font-size:0.75rem;" onclick="scanSku('KIR-007')">KIR-007 (Maggi)</button>
+        <button class="btn-secondary" style="padding:5px 8px; font-size:0.75rem;" onclick="scanSku('KIR-003')">KIR-003 (Oil)</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const API_BASE = 'http://localhost:5001/api/live';
+    let products = [];
+    let cart = {};
+    let lastCompletedSale = null;
+    let mediaStream = null;
+    let scanTimer = null;
+
+    const gridEl = document.getElementById('productGrid');
+    const cartEl = document.getElementById('cartItems');
+    const totalEl = document.getElementById('cartTotal');
+    const billBtn = document.getElementById('billBtn');
+    const downloadDocBtn = document.getElementById('downloadDocBtn');
+    const searchInput = document.getElementById('searchInput');
+    const counterSelect = document.getElementById('counterSelect');
+    const activeCounterLabel = document.getElementById('activeCounterLabel');
+    const toastEl = document.getElementById('toast');
+    const scannerModal = document.getElementById('scannerModal');
+    const scannerVideo = document.getElementById('scannerVideo');
+    const scannerStatus = document.getElementById('scannerStatus');
+    const manualSkuInput = document.getElementById('manualSkuInput');
+
+    function downloadOrderDoc(sale) {
+      if (!sale) return;
+      const itemsRows = (sale.items_json || []).map((item, idx) => `
+        <tr>
+          <td style="border:1px solid #ccc; padding:6px;">${idx + 1}</td>
+          <td style="border:1px solid #ccc; padding:6px;">${item.name}</td>
+          <td style="border:1px solid #ccc; padding:6px; text-align:center;">${item.qty}</td>
+          <td style="border:1px solid #ccc; padding:6px; text-align:right;">Rs. ${item.price}</td>
+          <td style="border:1px solid #ccc; padding:6px; text-align:right;">Rs. ${item.total}</td>
+        </tr>
+      `).join('');
+
+      const docHtml = `
+        <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+        <head><meta charset='utf-8'><title>Customer Bill #${sale.id}</title></head>
+        <body style="font-family: Arial, sans-serif; color: #111; padding: 20px;">
+          <h2 style="margin-bottom:4px; color:#0f766e;">RATNADEEP — CUSTOMER INVOICE</h2>
+          <p style="margin-top:0; font-size:12px; color:#555;">Powered by ANTARYA Store Intelligence</p>
+          <hr />
+          <p>
+            <strong>Bill No:</strong> #${sale.id}<br/>
+            <strong>Date &amp; Time:</strong> ${new Date(sale.created_at).toLocaleString()}<br/>
+            <strong>Billing Terminal:</strong> ${sale.counter_id} (${sale.cashier_name || 'Staff'})<br/>
+            <strong>Customer:</strong> ${sale.customer_name || 'Walk-in Customer'}<br/>
+            <strong>Payment Mode:</strong> ${sale.payment_mode}
+          </p>
+          <table style="width:100%; border-collapse:collapse; margin-top:12px;">
+            <thead>
+              <tr style="background:#f1f5f9;">
+                <th style="border:1px solid #ccc; padding:6px; text-align:left;">#</th>
+                <th style="border:1px solid #ccc; padding:6px; text-align:left;">Item</th>
+                <th style="border:1px solid #ccc; padding:6px; text-align:center;">Qty</th>
+                <th style="border:1px solid #ccc; padding:6px; text-align:right;">Rate</th>
+                <th style="border:1px solid #ccc; padding:6px; text-align:right;">Amount</th>
+              </tr>
+            </thead>
+            <tbody>${itemsRows}</tbody>
+          </table>
+          <h3 style="text-align:right; margin-top:16px;">Total Paid: Rs. ${sale.total_amount}</h3>
+          <p style="font-size:12px; color:#666; margin-top:24px;">Thank you for shopping with Ratnadeep!</p>
+        </body></html>
+      `;
+      const blob = new Blob(['\ufeff', docHtml], { type: 'application/msword' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Ratnadeep_Bill_${sale.id}.doc`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    downloadDocBtn.addEventListener('click', () => downloadOrderDoc(lastCompletedSale));
+
+    window.scanSku = function(code) {
+      const clean = String(code || '').trim().toUpperCase();
+      if (!clean) return;
+      const found = products.find(p => (p.sku || '').toUpperCase() === clean || p.name.toUpperCase().includes(clean));
+      if (!found) {
+        showToast(`No item found for code "${clean}"`, true);
+        return;
+      }
+      addToCart(found.id);
+      showToast(`Scanned & added: ${found.emoji} ${found.name}`);
+      manualSkuInput.value = '';
+    };
+
+    async function startCameraScanner() {
+      scannerModal.style.display = 'flex';
+      scannerStatus.textContent = 'Starting camera...';
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        scannerVideo.srcObject = mediaStream;
+        if ('BarcodeDetector' in window) {
+          const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'code_128', 'qr_code', 'upc_a'] });
+          scannerStatus.textContent = 'Camera active — point at barcode/QR or type SKU below.';
+          scanTimer = setInterval(async () => {
+            try {
+              const codes = await detector.detect(scannerVideo);
+              if (codes && codes.length > 0) {
+                scanSku(codes[0].rawValue);
+                stopCameraScanner();
+              }
+            } catch {}
+          }, 700);
+        } else {
+          scannerStatus.textContent = 'Camera active (live barcode auto-detect not supported in this browser — use SKU input or Quick Demo Scans below).';
+        }
+      } catch (err) {
+        scannerStatus.textContent = 'Camera unavailable or permission denied — use SKU input or Quick Demo Scans below.';
+      }
+    }
+
+    function stopCameraScanner() {
+      if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
+      if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
+      scannerVideo.srcObject = null;
+      scannerModal.style.display = 'none';
+    }
+
+    document.getElementById('openScannerBtn').addEventListener('click', startCameraScanner);
+    document.getElementById('cartScannerBtn').addEventListener('click', startCameraScanner);
+    document.getElementById('closeScannerBtn').addEventListener('click', stopCameraScanner);
+    document.getElementById('manualSkuBtn').addEventListener('click', () => scanSku(manualSkuInput.value));
+    manualSkuInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') scanSku(manualSkuInput.value); });
+
+    const quickAddSelect = document.getElementById('quickAddSelect');
+    const lastBillCard = document.getElementById('lastBillCard');
+    const lastBillSummary = document.getElementById('lastBillSummary');
+    document.getElementById('quickAddBtn').addEventListener('click', () => {
+      const id = Number(quickAddSelect.value);
+      if (id) {
+        addToCart(id);
+        quickAddSelect.value = '';
+      }
+    });
+
+    function showToast(msg, isError = false) {
+      toastEl.textContent = msg;
+      toastEl.style.background = isError ? '#ef4444' : '#10b981';
+      toastEl.style.display = 'block';
+      setTimeout(() => { toastEl.style.display = 'none'; }, 3500);
+    }
+
+    counterSelect.addEventListener('change', () => {
+      activeCounterLabel.textContent = counterSelect.value;
+    });
+
+    async function loadProducts() {
+      try {
+        const res = await fetch(`${API_BASE}/products`);
+        const json = await res.json();
+        products = json.products || [];
+        renderProducts();
+        const prevVal = quickAddSelect.value;
+        quickAddSelect.innerHTML = '<option value="">+ Search / Choose Item to Add...</option>' +
+          products.map(p => `<option value="${p.id}" ${p.quantity <= 0 ? 'disabled' : ''}>${p.sku} — ${p.name} (₹${p.selling_price} | ${p.quantity} left)</option>`).join('');
+        quickAddSelect.value = prevVal;
+      } catch (err) {
+        gridEl.innerHTML = '<div style="color:#f87171">Cannot reach Antarya API (port 5001).</div>';
+      }
+    }
+
+    function renderProducts() {
+      const q = searchInput.value.trim().toLowerCase();
+      const filtered = products.filter(p =>
+        p.name.toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q)
+      );
+      gridEl.innerHTML = filtered.map(p => {
+        const out = Number(p.quantity) <= 0;
+        const low = Number(p.quantity) <= Number(p.min_stock);
+        return `
+          <div class="product-card ${out ? 'out' : ''}" onclick="${out ? '' : `addToCart(${p.id})`}">
+            <div>
+              <div style="font-size:1.5rem; margin-bottom:4px;">${p.emoji || '📦'}</div>
+              <div class="p-name">${p.name}</div>
+              <div class="p-cat">${p.category}</div>
+            </div>
+            <div class="p-bottom">
+              <span class="p-price">₹${p.selling_price}</span>
+              <span class="p-stock ${low ? 'low' : 'ok'}">${p.quantity} left</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    window.addToCart = function(productId) {
+      const p = products.find(x => x.id === productId);
+      if (!p || p.quantity <= 0) return;
+      const current = cart[productId] ? cart[productId].qty : 0;
+      if (current >= p.quantity) {
+        showToast(`Only ${p.quantity} left in stock for ${p.name}`, true);
+        return;
+      }
+      cart[productId] = { product: p, qty: current + 1 };
+      renderCart();
+    };
+
+    window.changeQty = function(productId, delta) {
+      if (!cart[productId]) return;
+      const next = cart[productId].qty + delta;
+      if (next <= 0) delete cart[productId];
+      else if (next <= cart[productId].product.quantity) cart[productId].qty = next;
+      renderCart();
+    };
+
+    function renderCart() {
+      const entries = Object.values(cart);
+      if (entries.length === 0) {
+        cartEl.innerHTML = '<div style="color:var(--muted); font-size:0.85rem; text-align:center; padding:20px 0;">Click any grocery item on the left to add to bill</div>';
+        totalEl.textContent = '₹0';
+        billBtn.disabled = true;
+        return;
+      }
+      let total = 0;
+      cartEl.innerHTML = entries.map(({ product, qty }) => {
+        const line = Number(product.selling_price) * qty;
+        total += line;
+        return `
+          <div class="cart-row">
+            <div>
+              <div style="font-weight:700">${product.emoji} ${product.name}</div>
+              <div style="color:var(--muted); font-size:0.78rem">₹${product.selling_price} × ${qty} = ₹${line}</div>
+            </div>
+            <div class="qty-btns">
+              <button onclick="changeQty(${product.id}, -1)">-</button>
+              <span>${qty}</span>
+              <button onclick="changeQty(${product.id}, 1)">+</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+      totalEl.textContent = `₹${total}`;
+      billBtn.disabled = false;
+    }
+
+    billBtn.addEventListener('click', async () => {
+      const entries = Object.values(cart);
+      if (entries.length === 0) return;
+      const customerPhone = document.getElementById('customerPhone').value.trim();
+      if (customerPhone && !/^\d{10}$/.test(customerPhone)) {
+        showToast('Enter a 10-digit phone number, or leave it empty', true);
+        return;
+      }
+      billBtn.disabled = true;
+      billBtn.textContent = 'Billing & Deducting Stock...';
+      try {
+        const res = await fetch(`${API_BASE}/bill`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            counterId: counterSelect.value,
+            cashierName: counterSelect.options[counterSelect.selectedIndex].text,
+            customerName: document.getElementById('customerName').value.trim() || 'Walk-in Customer',
+            customerPhone,
+            paymentMode: document.getElementById('paymentMode').value,
+            items: entries.map(({ product, qty }) => ({ productId: product.id, qty })),
+            source: 'COUNTER_POS',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Billing failed');
+        lastCompletedSale = data.sale;
+        lastBillCard.style.display = 'block';
+        lastBillSummary.textContent = `✅ Bill #${data.sale.id} Generated (₹${data.sale.total_amount} • ${data.sale.payment_mode})`;
+        downloadDocBtn.textContent = `📄 Download Bill #${data.sale.id} (.doc)`;
+        downloadOrderDoc(data.sale);
+        cart = {};
+        document.getElementById('customerName').value = '';
+        document.getElementById('customerPhone').value = '';
+        renderCart();
+        await loadProducts();
+        const alertNote = data.lowStockTriggered && data.lowStockTriggered.length > 0
+          ? ` ⚠️ Low stock alert sent to Owner PC!`
+          : '';
+        const accountNote = !data.account ? ''
+          : data.account.synced ? ` Saved to ${data.account.shopName} account.`
+          : ` ⚠️ Not saved to CRM: ${data.account.reason}.`;
+        showToast(`Bill ₹${data.sale.total_amount} completed! Stock deducted.${accountNote}${alertNote}`);
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        billBtn.textContent = 'Generate Bill & Deduct Stock';
+        renderCart();
+      }
+    });
+
+    searchInput.addEventListener('input', renderProducts);
+    loadProducts();
+    setInterval(loadProducts, 3000);
+  </script>
+</body>
+</html>

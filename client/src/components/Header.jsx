@@ -28,7 +28,7 @@ export default function Header() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: 'white', fontFamily: 'var(--font-display)' }}>
-            {shop?.name || 'Kirana Command Center'}
+            {shop?.name || 'Ratnadeep'}
           </h1>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>
             <Calendar size={12} color="var(--text-muted)" />

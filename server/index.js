@@ -23,6 +23,7 @@ const paymentRoutes = require('./routes/payments');
 const inventoryRoutes = require('./routes/inventory');
 const subscriptionRoutes = require('./routes/subscription');
 const adminRoutes = require('./routes/admin');
+const liveStoreRoutes = require('./routes/liveStore');
 
 const app = express();
 
@@ -30,6 +31,8 @@ const allowedOrigins = [
   'https://antarya-one.vercel.app',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'http://localhost:5175',
+  'http://127.0.0.1:5175',
   ...(process.env.FRONTEND_ORIGIN || '').split(',').map(value => value.trim()).filter(Boolean)
 ];
 
@@ -73,6 +76,7 @@ app.use('/api/learning', learningRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/subscription', subscriptionRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/live', liveStoreRoutes);
 
 function healthPayload() {
   const db = getDbStatus();

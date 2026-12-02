@@ -20,7 +20,7 @@ export function buildInvoice({ shop, items = [], total, method, customerName, in
   const when = date ? new Date(date) : new Date();
   return {
     shop: {
-      name: shop?.name || 'ANTARYA KIRANA STORE',
+      name: shop?.name || 'Ratnadeep',
       ownerName: shop?.ownerName || '',
       city: shop?.city || '',
       phone: shop?.phone || ''

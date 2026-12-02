@@ -180,7 +180,7 @@ export default function AddStock() {
             <div style={{ width: 56, height: 56, borderRadius: '50%', background: 'rgba(59,130,246,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#60a5fa' }}><Camera size={28} /></div>
             <div>
               <h3 style={{ fontSize: '1.1rem', color: '#60a5fa', marginBottom: 4 }}>Upload Bill / Invoice</h3>
-              <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Auto-extract items using Gemini Vision AI</p>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Auto-extract items using Smart Vision AI</p>
             </div>
             <input 
               type="file" 

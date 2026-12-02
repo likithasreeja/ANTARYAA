@@ -1,7 +1,7 @@
 const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { db } = require('../db');
-const { authMiddleware } = require('../middleware');
+const { authMiddleware } = require('../authMiddleware');
 const { generateDemoDataset } = require('../data/demoData');
 
 const router = express.Router();
@@ -126,8 +126,8 @@ router.get('/analytics', async (req, res) => {
       }));
 
     // 4. Payment Method Distribution
-    const paymentMap = { cash: 0, upi: 0, udhaar: 0 };
-    const paymentCountMap = { cash: 0, upi: 0, udhaar: 0 };
+    const paymentMap = { cash: 0, upi: 0, card: 0, udhaar: 0 };
+    const paymentCountMap = { cash: 0, upi: 0, card: 0, udhaar: 0 };
     sales.forEach(s => {
       const m = (s.method || 'cash').toLowerCase();
       if (paymentMap[m] !== undefined) {
@@ -142,6 +142,7 @@ router.get('/analytics', async (req, res) => {
     const paymentDistribution = [
       { name: 'Cash', value: paymentMap.cash, count: paymentCountMap.cash, color: '#10b981' },
       { name: 'UPI / Digital', value: paymentMap.upi, count: paymentCountMap.upi, color: '#3b82f6' },
+      { name: 'Card', value: paymentMap.card, count: paymentCountMap.card, color: '#f59e0b' },
       { name: 'Udhaar (Credit)', value: paymentMap.udhaar, count: paymentCountMap.udhaar, color: '#f43f5e' }
     ];
 

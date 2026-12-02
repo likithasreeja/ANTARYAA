@@ -5,7 +5,7 @@ const axios = require('axios');
 const qrcode = require('qrcode');
 const { v4: uuidv4 } = require('uuid');
 const { db } = require('../db');
-const { authMiddleware } = require('../middleware');
+const { authMiddleware } = require('../authMiddleware');
 const { handleSubscriptionWebhook } = require('../services/subscriptionBilling');
 
 const router = express.Router();

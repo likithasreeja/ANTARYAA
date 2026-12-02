@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const axios = require('axios');
 const { db } = require('../db');
-const { authMiddleware } = require('../middleware');
+const { authMiddleware } = require('../authMiddleware');
 const { v4: uuidv4 } = require('uuid');
 
 const FASTAPI_URL = process.env.FASTAPI_URL || 'http://localhost:8000';

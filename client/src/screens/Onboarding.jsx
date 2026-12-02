@@ -34,6 +34,7 @@ export default function Onboarding() {
 
   const [step, setStep] = useState(1);
   const [isLogin, setIsLogin] = useState(false);
+  const [registrationSuccess, setRegistrationSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -68,16 +69,18 @@ export default function Onboarding() {
     }
     setLoading(true);
     try {
-      const { token, shop } = await api.register({
+      const { shop } = await api.register({
         name: shopName,
         ownerName,
         city,
         phone,
         password
       });
-      login(token, shop);
       trackEvent('shop_registered', { shop_id: shop.id, city: shop.city || city });
-      setStep(2);
+      showToast('Registration successful! Please log in to continue.', 'success');
+      setRegistrationSuccess(true);
+      setPassword('');
+      setIsLogin(true);
     } catch (err) {
       showToast(err.message || 'Registration failed', 'error');
     }
@@ -93,13 +96,13 @@ export default function Onboarding() {
     setLoading(true);
     try {
       const { token, shop } = await api.login({ phone, password });
-      login(token, shop);
-      trackEvent('login_completed', { method: 'phone_password' });
-      if (shop.setupComplete) {
-        navigate('/');
-      } else {
-        setStep(2);
+      login(token, { ...shop, setupComplete: true });
+      if (!shop.setupComplete) {
+        api.completeSetup().catch(() => {});
       }
+      trackEvent('login_completed', { method: 'phone_password' });
+      setRegistrationSuccess(false);
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       showToast(err.message || 'Login failed', 'error');
     }
@@ -316,16 +319,31 @@ export default function Onboarding() {
               <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '1.6rem', fontWeight: 800, marginBottom: 8, color: 'var(--text-primary)' }}>
                 {isLogin ? 'Welcome back' : "Let's set up your shop"}
               </h2>
-              <p style={{ color: 'var(--text-secondary)', marginBottom: 32, fontSize: '0.95rem' }}>
+              <p style={{ color: 'var(--text-secondary)', marginBottom: registrationSuccess && isLogin ? 16 : 32, fontSize: '0.95rem' }}>
                 {isLogin ? 'Enter your details to access your dashboard.' : 'Enter a few details to get your smart store running.'}
               </p>
+
+              {registrationSuccess && isLogin && (
+                <div style={{
+                  background: 'rgba(16, 185, 129, 0.12)',
+                  border: '1px solid rgba(16, 185, 129, 0.4)',
+                  color: '#10b981',
+                  padding: '12px 16px',
+                  borderRadius: 12,
+                  marginBottom: 24,
+                  fontSize: '0.9rem',
+                  fontWeight: 600
+                }}>
+                  ✅ Registration successful! Please log in with your mobile number and password to enter the website.
+                </div>
+              )}
 
               <form onSubmit={isLogin ? handleLogin : handleRegister}>
                 {!isLogin && (
                   <>
                     <div className="setup-input-group">
                       <label>Shop Name</label>
-                      <input className="setup-input" placeholder="e.g. Patel Kirana Store" value={shopName} onChange={e => setShopName(e.target.value)} required />
+                      <input className="setup-input" placeholder="e.g. Ratnadeep" value={shopName} onChange={e => setShopName(e.target.value)} required />
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
                       <div className="setup-input-group">
@@ -356,7 +374,7 @@ export default function Onboarding() {
                 </div>
 
                 <button className="btn-setup" type="submit" disabled={loading}>
-                  {loading ? 'Please wait...' : isLogin ? 'Sign In to Dashboard →' : 'Continue to Setup ->'}
+                  {loading ? 'Please wait...' : isLogin ? 'Sign In to Dashboard →' : 'Register Shop →'}
                 </button>
               </form>
 
@@ -364,7 +382,10 @@ export default function Onboarding() {
                 {isLogin ? "Don't have an account?" : 'Already have a shop?'}
                 <button 
                   type="button"
-                  onClick={() => setIsLogin(!isLogin)} 
+                  onClick={() => {
+                    setIsLogin(!isLogin);
+                    setRegistrationSuccess(false);
+                  }} 
                   style={{ background: 'none', border: 'none', color: 'var(--accent)', fontWeight: 600, marginLeft: 6, cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.9rem' }}
                 >
                   {isLogin ? 'Register now' : 'Sign in'}

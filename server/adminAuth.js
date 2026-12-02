@@ -6,7 +6,7 @@
  */
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
-const { SECRET } = require('./middleware');
+const { SECRET } = require('./authMiddleware');
 
 const MIN_PASSWORD_LENGTH = 8;
 const TOKEN_TTL = '12h';

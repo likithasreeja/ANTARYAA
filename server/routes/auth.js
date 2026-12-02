@@ -2,7 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { v4: uuidv4 } = require('uuid');
 const { db } = require('../db');
-const { generateToken } = require('../middleware');
+const { generateToken } = require('../authMiddleware');
 const { registrationError } = require('../services/registrationRules');
 
 const router = express.Router();
@@ -100,7 +100,7 @@ router.post('/login', async (req, res) => {
 });
 
 // GET /api/auth/me
-const { authMiddleware } = require('../middleware');
+const { authMiddleware } = require('../authMiddleware');
 router.get('/me', authMiddleware, async (req, res) => {
   try {
     const shop = await db.shops.findOne({ id: req.shopId });

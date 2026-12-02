@@ -194,7 +194,7 @@ const saleSchema = new mongoose.Schema({
   id: { type: String, required: true },
   shopId: { type: String, required: true },
   amount: { type: Number, required: true },
-  method: { type: String, enum: ['cash', 'upi', 'udhaar'], required: true },
+  method: { type: String, enum: ['cash', 'upi', 'udhaar', 'card'], required: true },
   items: [{
     productId: { type: String },
     name: { type: String },

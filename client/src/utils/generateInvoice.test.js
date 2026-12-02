@@ -26,7 +26,7 @@ test('keeps the given bill number and computes line amounts', () => {
 
 test('falls back to defaults and sums the total when none is given', () => {
   const inv = buildInvoice({ items: [{ productName: 'Tea', quantity: 2, price: 45 }] });
-  assert.equal(inv.shop.name, 'ANTARYA KIRANA STORE');
+  assert.equal(inv.shop.name, 'Ratnadeep');
   assert.equal(inv.customerName, 'Walk-in Customer');
   assert.equal(inv.total, 90);
   assert.match(inv.invoiceNo, /^INV-\d{4}-\d{4}$/);
