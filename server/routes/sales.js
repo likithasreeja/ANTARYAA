@@ -2,174 +2,153 @@ const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { db } = require('../db');
 const { authMiddleware } = require('../authMiddleware');
+const {
+  BillingError, billingTransaction, clean, invoiceNumber, isSampleCustomer, money, persistPurchase,
+  resolveBuyer, validateBuyer
+} = require('../services/customerBilling');
 
 const router = express.Router();
 router.use(authMiddleware);
 
+
+function saleResponse(sale) {
+  return {
+    id: sale.id,
+    shopId: sale.shopId,
+    invoiceNumber: invoiceNumber(sale),
+    total: sale.amount,
+    paymentType: sale.method,
+    createdAt: sale.timestamp,
+    items: sale.items,
+    customerId: sale.customerId,
+    customerName: sale.customerName
+  };
+}
+
+async function recordItems(shopId, items, session) {
+  const processed = [];
+  for (const item of items) {
+    const productId = clean(item?.productId);
+    const name = clean(item?.productName || item?.name);
+    const qty = Number(item?.quantity ?? item?.qty ?? 1);
+    if (!Number.isFinite(qty) || qty <= 0 || (!productId && !name)) {
+      throw new BillingError(400, 'Each sale item needs a product and a positive quantity');
+    }
+
+    let product;
+    if (productId) {
+      product = await db.products.findOne({ shopId, $or: [{ id: productId }, { name: productId }] }).session(session);
+    }
+    if (!product && name) product = await db.products.findOne({ shopId, name }).session(session);
+
+    const inputPrice = item.price ?? product?.sellingPrice;
+    const price = typeof inputPrice === 'number' || clean(inputPrice) ? Number(inputPrice) : NaN;
+    if (!Number.isFinite(price) || price < 0 || !Number.isFinite(qty * price)) {
+      throw new BillingError(400, 'Each sale item needs a valid price');
+    }
+
+    processed.push({
+      productId: product?.id || productId || uuidv4(),
+      name: product?.name || name || productId,
+      qty,
+      price,
+      unit: product?.unit || clean(item.unit),
+      costPrice: product?.costPrice,
+      category: product?.category
+    });
+
+    if (product) {
+      product.quantity = Math.max(0, product.quantity - qty);
+      await product.save({ session });
+    }
+  }
+  return processed;
+}
+
 // POST /api/sales - Record a new sale
 router.post('/', async (req, res) => {
   try {
-    const { items, customerId, customerName } = req.body;
-    let paymentType = (req.body.paymentType || req.body.paymentMethod || 'cash').toLowerCase();
-    
-    // Map Frontend names to standard backend names
-    if (paymentType === 'udhaar' || paymentType === 'credit') paymentType = 'udhaar';
-    if (paymentType === 'upi' || paymentType === 'online') paymentType = 'upi';
-
-    if (!Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ error: 'Sale items are required' });
+    const { items, paymentId } = req.body;
+    const requestId = clean(req.body.requestId);
+    const shopId = req.shopId;
+    if (req.body.requestId !== undefined && (!requestId || requestId.length > 128)) {
+      throw new BillingError(400, 'Invalid checkout request ID');
+    }
+    if (paymentId !== undefined && (typeof paymentId !== 'string' || !paymentId.trim())) {
+      throw new BillingError(400, 'Invalid payment ID');
     }
 
-    const saleId = uuidv4();
-    const { paymentId } = req.body;
-    if (paymentId) {
-      const claimed = await db.payments.findOneAndUpdate(
-        { id: paymentId, shopId: req.shopId, saleId: null },
-        { $set: { saleId } },
-        { returnDocument: 'after' }
-      );
-      if (!claimed) {
-        const payment = await db.payments.findOne({ id: paymentId, shopId: req.shopId });
-        if (!payment) return res.status(404).json({ error: 'Payment not found for this sale' });
-        const existing = payment.saleId ? await db.sales.findOne({ id: payment.saleId, shopId: req.shopId }) : null;
-        if (!existing) return res.status(409).json({ error: 'A sale is already being recorded for this payment' });
-        return res.status(200).json({
-          id: existing.id,
-          total: existing.amount,
-          paymentType: existing.method,
-          items: existing.items,
-          createdAt: existing.timestamp,
-          duplicate: true
-        });
-      }
+    let method = clean(req.body.paymentType || req.body.paymentMethod || 'cash').toLowerCase();
+    if (method === 'credit') method = 'udhaar';
+    if (method === 'online') method = 'upi';
+    if (!['cash', 'upi', 'udhaar', 'card'].includes(method)) {
+      throw new BillingError(400, 'Unsupported payment method');
+    }
+    if (!Array.isArray(items) || !items.length) throw new BillingError(400, 'Sale items are required');
+
+    const buyer = validateBuyer(req.body);
+    if (method === 'udhaar' && !buyer.id && !buyer.phone) {
+      throw new BillingError(400, 'Select or enter a customer for an Udhaar bill');
     }
 
-    let total = 0;
-    const processedItems = [];
-
-    for (const item of items) {
-      let product = null;
-      if (item.productId) {
-        product = await db.products.findOne({
-          shopId: req.shopId,
-          $or: [{ id: item.productId }, { name: item.productId }]
-        });
-      }
-      if (!product && (item.productName || item.name)) {
-        const pName = item.productName || item.name;
-        product = await db.products.findOne({ shopId: req.shopId, name: pName });
+    const id = uuidv4();
+    const result = await billingTransaction(async session => {
+      if (requestId) {
+        const existing = await db.sales.findOne({ shopId, requestId }).session(session);
+        if (existing) return { sale: existing, duplicate: true };
       }
 
-      if (!product) {
-        const price = Number(item.price) || 50;
-        const qty = Number(item.quantity || item.qty) || 1;
-        const pName = item.productName || item.name || 'Store Item';
-        const itemTotal = qty * price;
-        total += itemTotal;
-        processedItems.push({
-          productId: item.productId || uuidv4(),
-          name: pName,
-          qty,
-          price
-        });
-        continue;
+      let payment;
+      if (paymentId) {
+        payment = await db.payments.findOne({ shopId, id: paymentId }).session(session);
+        if (!payment) throw new BillingError(404, 'Payment not found for this sale');
+        if (payment.saleId) {
+          const existing = await db.sales.findOne({ shopId, id: payment.saleId }).session(session);
+          if (existing) return { sale: existing, duplicate: true };
+          throw new BillingError(409, 'Payment is already linked to another sale');
+        }
+        if (method !== 'upi' || payment.purpose !== 'checkout' || !['Paid', 'Successful'].includes(payment.status)) {
+          throw new BillingError(409, 'This checkout payment has not been completed');
+        }
+        if (payment.customerId && payment.customerId !== 'walk-in' && !payment.customerId.startsWith('CUST-GUEST-')
+            && payment.customerId !== buyer.id) {
+          throw new BillingError(409, 'The payment is linked to a different customer');
+        }
       }
 
-      const qty = Number(item.quantity || item.qty) || 1;
-      const price = Number(item.price) || product.sellingPrice;
-      const itemTotal = qty * price;
-      total += itemTotal;
+      const customer = await resolveBuyer(shopId, buyer, session);
+      const processed = await recordItems(shopId, items, session);
+      const amount = money(processed.reduce((sum, item) => sum + item.qty * item.price, 0));
+      if (!Number.isFinite(amount)) throw new BillingError(400, 'Invalid bill total');
+      if (payment && money(Number(payment.amountPaid)) !== amount) {
+        throw new BillingError(409, 'The paid amount does not match the bill total');
+      }
 
-      processedItems.push({
-        productId: product.id,
-        name: product.name,
-        qty: qty,
-        price: price,
-        costPrice: product.costPrice,
-        category: product.category
+      const sale = new db.sales({
+        id, shopId, requestId: requestId || undefined, invoiceNumber: 'INV-' + id.toUpperCase(),
+        customerId: customer?.id, customerName: customer?.name,
+        method, items: processed, amount, isDemo: isSampleCustomer(customer)
       });
+      await sale.save({ session });
+      await persistPurchase(customer, sale, session);
 
-      // Reduce stock
-      await db.products.findOneAndUpdate(
-        { id: product.id, shopId: req.shopId },
-        { $set: { quantity: Math.max(0, product.quantity - qty) } }
-      );
-    }
-
-    // Handle customer (udhaar)
-    let custId = customerId || null;
-    if (paymentType === 'udhaar' && customerName && !custId) {
-      let customer = await db.customers.findOne({ shopId: req.shopId, name: customerName });
-      if (!customer) {
-        customer = new db.customers({
-          id: uuidv4(),
-          shopId: req.shopId,
-          name: customerName,
-          phone: '',
-          totalSpent: 0,
-          totalCredit: 0,
-          lastVisit: new Date()
-        });
-        await customer.save();
-      }
-      custId = customer.id;
-    }
-
-    // Create sale record
-    const sale = new db.sales({
-      id: saleId,
-      shopId: req.shopId,
-      customerId: custId,
-      amount: total,
-      method: paymentType || 'cash',
-      items: processedItems,
-      timestamp: new Date()
-    });
-    
-    await sale.save();
-
-    // Update customer stats
-    if (custId) {
-      const customer = await db.customers.findOne({ id: custId });
-      if (customer) {
-        const newTotalSpent = (customer.totalSpent || 0) + total;
-        const newTotalTx = (customer.totalTransactions || 0) + 1;
-        const newAOV = Math.round(newTotalSpent / newTotalTx);
-        
-        let newSegment = customer.customerType || 'Regular';
-        if (newTotalSpent >= 4500 || newTotalTx >= 12) {
-          newSegment = 'High Value';
-        } else if (newTotalTx <= 2) {
-          newSegment = 'New';
-        } else {
-          newSegment = 'Regular';
+      if (payment) {
+        payment.saleId = sale.id;
+        payment.invoiceNumber = sale.invoiceNumber;
+        if (customer) {
+          payment.customerId = customer.id;
+          payment.customerName = customer.name;
+          payment.customerPhone = customer.phone;
         }
-
-        const updates = {
-          totalSpent: newTotalSpent,
-          totalTransactions: newTotalTx,
-          averageOrderValue: newAOV,
-          customerType: newSegment,
-          status: 'Active',
-          lastVisit: new Date()
-        };
-        if (paymentType === 'udhaar') {
-          updates.totalCredit = (customer.totalCredit || 0) + total;
-        }
-        await db.customers.findOneAndUpdate({ id: custId }, { $set: updates });
+        await payment.save({ session });
       }
-    }
-
-    res.status(201).json({
-      id: sale.id, // mapped back to legacy payload format
-      total: sale.amount,
-      paymentType: sale.method,
-      items: processedItems,
-      createdAt: sale.timestamp
+      return { sale, duplicate: false };
     });
+    res.status(result.duplicate ? 200 : 201).json({ ...saleResponse(result.sale), duplicate: result.duplicate });
   } catch (err) {
+    if (err instanceof BillingError) return res.status(err.status).json({ error: err.message });
     console.error('Sale error:', err);
-    res.status(500).json({ error: 'Server error' });
+    res.status(500).json({ error: 'Could not record the sale' });
   }
 });
 
@@ -193,18 +172,7 @@ router.get('/', async (req, res) => {
 
     const sales = await salesQuery;
     
-    // Map to legacy layout
-    const mappedSales = sales.map(s => ({
-      id: s.id,
-      shopId: s.shopId,
-      total: s.amount,
-      paymentType: s.method,
-      createdAt: s.timestamp,
-      items: s.items,
-      customerId: s.customerId
-    }));
-
-    res.json(mappedSales);
+    res.json(sales.map(saleResponse));
   } catch (err) {
     console.error('Get sales error:', err);
     res.status(500).json({ error: 'Server error' });
@@ -229,13 +197,7 @@ router.get('/today', async (req, res) => {
     const cashSales = sales.filter(s => s.method === 'cash').reduce((sum, s) => sum + s.amount, 0);
     const creditSales = sales.filter(s => s.method === 'udhaar').reduce((sum, s) => sum + s.amount, 0);
 
-    const mappedSales = sales.map(s => ({
-      id: s.id,
-      total: s.amount,
-      paymentType: s.method,
-      createdAt: s.timestamp,
-      items: s.items
-    }));
+    const mappedSales = sales.map(saleResponse);
 
     res.json({
       date: todayStr,

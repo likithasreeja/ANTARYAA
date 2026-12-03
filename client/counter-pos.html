@@ -196,16 +196,21 @@
         </select>
         <button id="quickAddBtn" class="btn-secondary" style="padding:8px 12px;" type="button">Add</button>
       </div>
-      <div style="display:flex; gap:8px; margin-bottom:4px;">
+      <select id="existingCustomer" aria-label="Existing customer" hidden style="width:100%; margin-bottom:8px">
+        <option value="">Enter customer details or bill a walk-in</option>
+      </select>
+      <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:4px;">
         <input id="customerName" type="text" placeholder="Customer name" aria-label="Customer name" aria-describedby="customerHelp" style="flex:1; min-width:0" />
-        <input id="customerPhone" type="tel" maxlength="10" placeholder="Phone" aria-label="Customer phone" aria-describedby="customerHelp" style="flex:1; min-width:0" />
-        <select id="paymentMode">
+        <input id="customerPhone" type="tel" placeholder="Mobile number" aria-label="Customer phone" aria-describedby="customerHelp" style="flex:1; min-width:0" />
+        <input id="customerCity" type="text" placeholder="Area (optional)" aria-label="Customer area" style="flex:1; min-width:100px" />
+        <select id="paymentMode" aria-label="Payment method">
           <option value="UPI">UPI</option>
           <option value="Cash">Cash</option>
           <option value="Card">Card</option>
+          <option value="Udhaar">Udhaar</option>
         </select>
       </div>
-      <p id="customerHelp" style="font-size:0.78rem; color:var(--muted); margin:0 0 12px;">Enter a name or phone to save this buyer to Customers CRM. Leave both blank for a walk-in sale.</p>
+      <p id="customerHelp" style="font-size:0.78rem; color:var(--muted); margin:0 0 12px;">Enter a name and 10-digit mobile number to link the bill to a customer. Leave customer details blank for a walk-in sale.</p>
       <div id="cartItems" class="cart-items">
         <div style="color:var(--muted); font-size:0.85rem; text-align:center; padding:20px 0;">
           Search, scan a barcode, or click any item to add to bill
@@ -262,6 +267,7 @@
     let products = [];
     let cart = {};
     let billing = false;
+    let checkoutAttempt = null;
     let lastCompletedSale = null;
     let mediaStream = null;
     let scanTimer = null;
@@ -275,6 +281,32 @@
     const counterSelect = document.getElementById('counterSelect');
     const activeCounterLabel = document.getElementById('activeCounterLabel');
     const toastEl = document.getElementById('toast');
+    const existingCustomer = document.getElementById('existingCustomer');
+    const buyerFields = ['customerName', 'customerPhone', 'customerCity'].map(id => document.getElementById(id));
+
+    async function loadCustomers() {
+      const token = standalone ? null : localStorage.getItem('antarya_token');
+      if (!token) return;
+      try {
+        const response = await fetch(API_BASE.slice(0, -5) + '/customers?real=true', {
+          headers: { Authorization: 'Bearer ' + token }
+        });
+        if (!response.ok) return;
+        const customers = await response.json();
+        existingCustomer.length = 1;
+        for (const customer of customers) {
+          const label = [customer.name, customer.phone].filter(Boolean).join(' · ');
+          existingCustomer.add(new Option(label, customer.id));
+        }
+        existingCustomer.hidden = !customers.length;
+      } catch (error) {
+        console.error('Could not load counter customers', error);
+      }
+    }
+
+    existingCustomer.addEventListener('change', () => {
+      buyerFields.forEach(field => { field.disabled = Boolean(existingCustomer.value); });
+    });
     const scannerModal = document.getElementById('scannerModal');
     const scannerVideo = document.getElementById('scannerVideo');
     const scannerStatus = document.getElementById('scannerStatus');
@@ -288,6 +320,7 @@
 
     function downloadOrderDoc(sale) {
       if (!sale) return;
+      const billNumber = sale.invoiceNumber || sale.id;
       const itemsRows = (sale.items_json || []).map((item, idx) => `
         <tr>
           <td style="border:1px solid #ccc; padding:6px;">${idx + 1}</td>
@@ -300,13 +333,13 @@
 
       const docHtml = `
         <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
-        <head><meta charset='utf-8'><title>Customer Bill #${sale.id}</title></head>
+        <head><meta charset='utf-8'><title>Customer Bill #${billNumber}</title></head>
         <body style="font-family: Arial, sans-serif; color: #111; padding: 20px;">
           <h2 style="margin-bottom:4px; color:#0f766e;">RATNADEEP — CUSTOMER INVOICE</h2>
           <p style="margin-top:0; font-size:12px; color:#555;">Powered by ANTARYA Store Intelligence</p>
           <hr />
           <p>
-            <strong>Bill No:</strong> #${sale.id}<br/>
+            <strong>Bill No:</strong> #${billNumber}<br/>
             <strong>Date &amp; Time:</strong> ${new Date(sale.created_at).toLocaleString()}<br/>
             <strong>Billing Terminal:</strong> ${escapeHtml(sale.counter_id)} (${escapeHtml(sale.cashier_name || 'Staff')})<br/>
             <strong>Customer:</strong> ${escapeHtml(sale.customer_name || 'Walk-in Customer')}<br/>
@@ -324,7 +357,7 @@
             </thead>
             <tbody>${itemsRows}</tbody>
           </table>
-          <h3 style="text-align:right; margin-top:16px;">Total Paid: Rs. ${sale.total_amount}</h3>
+          <h3 style="text-align:right; margin-top:16px;">Bill Total: Rs. ${sale.total_amount}</h3>
           <p style="font-size:12px; color:#666; margin-top:24px;">Thank you for shopping with Ratnadeep!</p>
         </body></html>
       `;
@@ -332,7 +365,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Ratnadeep_Bill_${sale.id}.doc`;
+      a.download = `Ratnadeep_Bill_${billNumber}.doc`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -481,7 +514,7 @@
       if (entries.length === 0) {
         cartEl.innerHTML = '<div style="color:var(--muted); font-size:0.85rem; text-align:center; padding:20px 0;">Click any grocery item on the left to add to bill</div>';
         totalEl.textContent = '₹0';
-        billBtn.disabled = true;
+        billBtn.disabled = billing || !checkoutAttempt?.syncRequired;
         return;
       }
       let total = 0;
@@ -508,16 +541,32 @@
 
     billBtn.addEventListener('click', async () => {
       const entries = Object.values(cart);
-      if (billing || entries.length === 0) return;
+      if (billing || (!entries.length && !checkoutAttempt?.syncRequired)) return;
       const token = standalone ? null : localStorage.getItem('antarya_token');
       if (!standalone && !token) {
         showToast('Sign in to the Owner Portal before billing.', true);
         return;
       }
-      const customerPhone = document.getElementById('customerPhone').value.trim();
-      if (customerPhone && !/^\d{10}$/.test(customerPhone)) {
-        showToast('Enter a 10-digit phone number, or leave it empty', true);
+      const customerId = existingCustomer.value;
+      const [customerName, customerPhone, customerCity] = buyerFields.map(field => field.value.trim());
+      const paymentMode = document.getElementById('paymentMode').value;
+      if (!checkoutAttempt?.syncRequired && !customerId && (customerName || customerPhone || customerCity || paymentMode === 'Udhaar')
+        && (!customerName || !/^(?:(?:\+?91)|0)?\d{10}$/.test(customerPhone.replace(/[\s().-]/g, '')))) {
+        showToast('Select a customer or enter a name and valid 10-digit mobile number.', true);
         return;
+      }
+
+      const bill = {
+        counterId: counterSelect.value,
+        cashierName: counterSelect.options[counterSelect.selectedIndex].text,
+        ...(customerId ? { customerId } : { customerName, customerPhone, customerCity }),
+        paymentMode,
+        items: entries.map(({ product, qty }) => ({ productId: product.id, qty })),
+        source: 'COUNTER_POS'
+      };
+      const signature = JSON.stringify(bill);
+      if (!checkoutAttempt?.syncRequired && checkoutAttempt?.signature !== signature) {
+        checkoutAttempt = { signature, bill, id: crypto.randomUUID?.() || crypto.getRandomValues(new Uint32Array(4)).join('-') };
       }
       billing = true;
       billBtn.disabled = true;
@@ -528,33 +577,29 @@
         const res = await fetch(`${API_BASE}/bill`, {
           method: 'POST',
           headers,
-          body: JSON.stringify({
-            counterId: counterSelect.value,
-            cashierName: counterSelect.options[counterSelect.selectedIndex].text,
-            customerName: document.getElementById('customerName').value.trim() || 'Walk-in Customer',
-            customerPhone,
-            paymentMode: document.getElementById('paymentMode').value,
-            items: entries.map(({ product, qty }) => ({ productId: product.id, qty })),
-            source: 'COUNTER_POS',
-          }),
+          body: JSON.stringify({ ...checkoutAttempt.bill, requestId: checkoutAttempt.id }),
         });
         const data = await res.json();
         if (res.status === 401) throw new Error('Sign in to the Owner Portal before billing.');
+        if (data.counterSaved) checkoutAttempt.syncRequired = true;
         if (!res.ok) throw new Error(data.error || 'Billing failed');
-        lastCompletedSale = data.sale;
+        const billNumber = data.account?.invoiceNumber || data.sale.id;
+        lastCompletedSale = { ...data.sale, invoiceNumber: billNumber, customer_name: data.account?.customerName || data.sale.customer_name };
+        checkoutAttempt = null;
         const accountNote = !data.account ? ''
           : !data.account.synced ? `⚠️ ${data.account.reason}.`
           : data.account.customerName ? `Saved ${data.account.customerName} to Customers CRM.`
           : 'Recorded as a walk-in sale.';
         lastBillCard.style.display = 'block';
-        lastBillSummary.textContent = `✅ Bill #${data.sale.id} Generated (₹${data.sale.total_amount} • ${data.sale.payment_mode})`;
+        lastBillSummary.textContent = `✅ Bill #${billNumber} Generated (₹${data.sale.total_amount} • ${data.sale.payment_mode})`;
         lastBillAccountStatus.textContent = accountNote;
         lastBillAccountStatus.hidden = !accountNote;
-        downloadDocBtn.textContent = `📄 Download Bill #${data.sale.id} (.doc)`;
-        downloadOrderDoc(data.sale);
+        downloadDocBtn.textContent = `📄 Download Bill #${billNumber} (.doc)`;
+        downloadOrderDoc(lastCompletedSale);
         cart = {};
-        document.getElementById('customerName').value = '';
-        document.getElementById('customerPhone').value = '';
+        existingCustomer.value = '';
+        buyerFields.forEach(field => { field.value = ''; field.disabled = false; });
+        void loadCustomers();
         renderCart();
         await loadProducts();
         const alertNote = data.lowStockTriggered && data.lowStockTriggered.length > 0
@@ -565,13 +610,14 @@
         showToast(err.message, true);
       } finally {
         billing = false;
-        billBtn.textContent = 'Generate Bill & Deduct Stock';
+        billBtn.textContent = checkoutAttempt?.syncRequired ? 'Retry saving bill to CRM' : 'Generate Bill & Deduct Stock';
         renderCart();
       }
     });
 
     searchInput.addEventListener('input', renderProducts);
     loadProducts();
+    void loadCustomers();
     setInterval(loadProducts, 3000);
   </script>
 </body>

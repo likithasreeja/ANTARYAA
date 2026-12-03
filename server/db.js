@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const net = require('net');
+let localMongo;
 
 function getMongoUri() {
   return (process.env.MONGODB_URI || process.env.MONGO_URI || '').trim();
@@ -57,6 +58,10 @@ async function disconnectDB() {
   if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect();
   }
+  if (localMongo) {
+    await localMongo.stop();
+    localMongo = undefined;
+  }
 }
 
 const connectDB = async () => {
@@ -111,12 +116,13 @@ const connectDB = async () => {
   // Fallback to in-memory DB so dev/local server runs smoothly without requiring Atlas setup
   console.log('\n⚠️  STARTING LOCAL IN-MEMORY MONGODB FOR DEVELOPMENT...');
   try {
-    const { MongoMemoryServer } = require('mongodb-memory-server');
-        const mongoServer = await MongoMemoryServer.create({
-          instance: { storageEngine: 'wiredTiger', launchTimeout: 120000 },
-          binary: { downloadDir: require('path').join(__dirname, '.cache', 'mongodb-binaries') }
-        });
-    const conn = await mongoose.connect(mongoServer.getUri());
+    const { MongoMemoryReplSet } = require('mongodb-memory-server');
+    localMongo = await MongoMemoryReplSet.create({
+      instanceOpts: [{ launchTimeout: 120000 }],
+      replSet: { count: 1, storageEngine: 'wiredTiger' },
+      binary: { downloadDir: require('path').join(__dirname, '.cache', 'mongodb-binaries') }
+    });
+    const conn = await mongoose.connect(localMongo.getUri());
     console.log(`✅ In-Memory MongoDB Connected successfully (${conn.connection.host})`);
     return conn;
   } catch (fallbackError) {
@@ -162,6 +168,7 @@ const customerSchema = new mongoose.Schema({
   shopId: { type: String, required: true },
   name: { type: String, required: true },
   phone: { type: String },
+  normalizedPhone: { type: String },
   city: { type: String, default: 'Local Area' },
   totalSpent: { type: Number, default: 0 },
   totalCredit: { type: Number, default: 0 }, // positive means they owe money (udhaar)
@@ -183,12 +190,17 @@ const customerSchema = new mongoose.Schema({
     enum: ['Paid', 'Pending', 'Partially Paid', 'Up-to-date', 'Overdue'],
     default: 'Up-to-date'
   },
-  // History from an uploaded customer file, kept apart from bills made in the app
   importedSpent: { type: Number, default: 0 },
   importedPaid: { type: Number, default: 0 },
+  importedLastVisit: { type: Date },
   lastVisit: { type: Date },
   isDemo: { type: Boolean, default: false }
 }, { timestamps: true });
+
+customerSchema.index({ shopId: 1, normalizedPhone: 1 }, {
+  unique: true,
+  partialFilterExpression: { normalizedPhone: { $type: 'string' } }
+});
 
 const saleSchema = new mongoose.Schema({
   id: { type: String, required: true },
@@ -199,15 +211,24 @@ const saleSchema = new mongoose.Schema({
     productId: { type: String },
     name: { type: String },
     qty: { type: Number },
+    unit: { type: String },
     price: { type: Number },
     costPrice: { type: Number },
     category: { type: String }
   }],
   customerId: { type: String }, // optional, for customer linkage
   customerName: { type: String },
+  requestId: { type: String },
+  counterReceipt: { type: mongoose.Schema.Types.Mixed },
+  invoiceNumber: { type: String },
   timestamp: { type: Date, default: Date.now },
   isDemo: { type: Boolean, default: false }
 });
+saleSchema.index({ shopId: 1, requestId: 1 }, {
+  unique: true,
+  partialFilterExpression: { requestId: { $type: 'string' } }
+});
+saleSchema.index({ shopId: 1, customerId: 1, timestamp: -1 });
 
 const expenseSchema = new mongoose.Schema({
   id: { type: String, required: true },
@@ -275,6 +296,7 @@ const paymentSchema = new mongoose.Schema({
   amount: { type: Number, required: true },
   amountPaid: { type: Number, default: 0 },
   balanceRemaining: { type: Number, default: 0 },
+  creditApplied: { type: Number, default: 0 },
   paymentMethod: { type: String, enum: ['upi', 'cash', 'card', 'bank_transfer'], default: 'upi' },
   status: { 
     type: String, 

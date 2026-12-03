@@ -103,7 +103,7 @@ const api = {
     const query = new URLSearchParams(params).toString();
     return api.get(`/customers${query ? '?' + query : ''}`);
   },
-  getCustomerAnalytics: () => api.get('/customers/analytics'),
+  getCustomerAnalytics: ({ sample = false } = {}) => api.get('/customers/analytics' + (sample ? '?sample=true' : '')),
   getCustomerDetails: (id) => api.get(`/customers/${id}/details`),
   seedDemoCustomers: () => api.post('/customers/seed-demo', {}),
   seed30DemoCustomers: () => api.post('/customers/seed-30-demo', {}),

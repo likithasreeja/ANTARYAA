@@ -6,6 +6,9 @@ const qrcode = require('qrcode');
 const { v4: uuidv4 } = require('uuid');
 const { db } = require('../db');
 const { authMiddleware } = require('../authMiddleware');
+const {
+  BillingError, billingTransaction, findByPhone, isSampleCustomer, money, normalizePhone, persistPurchase, resolveBuyer
+} = require('../services/customerBilling');
 const { handleSubscriptionWebhook } = require('../services/subscriptionBilling');
 
 const router = express.Router();
@@ -125,107 +128,75 @@ router.get('/:id/live-status', async (req, res) => {
   }
 });
 
-const isRealCustomer = (customerId) => Boolean(customerId && customerId !== 'walk-in' && !customerId.startsWith('CUST-GUEST-'));
+const isRealCustomer = (customerId) => Boolean(typeof customerId === 'string' && customerId && customerId !== 'walk-in' && !customerId.startsWith('CUST-GUEST-'));
 
-// Helper: Record the non-Khata part of a successful counter payment as a sale (at most once per payment)
-async function recordSaleForPayment(payment, paidAmount, creditApplied) {
-  if (payment.purpose === 'checkout') return null;
-  const saleAmount = Math.round((Number(paidAmount) - (creditApplied || 0)) * 100) / 100;
-  if (!(saleAmount > 0)) return null;
+// A counter payment can repay existing Khata and generate a bill for the remainder.
+async function applyCounterLedger(payment, previousPaid, final, session) {
+  if (payment.purpose === 'checkout') return;
+  const shopId = payment.shopId;
+  const deltaPaid = money(Math.max(0, payment.amountPaid - previousPaid));
+  let customer;
+  if (isRealCustomer(payment.customerId)) {
+    customer = await db.customers.findOne({ id: payment.customerId, shopId }).session(session);
+  }
+  if (!customer && final && normalizePhone(payment.customerPhone) && payment.customerName
+      && !/^(walk-in|counter) customer$/i.test(payment.customerName)) {
+    customer = await resolveBuyer(shopId, {
+      name: payment.customerName, phone: normalizePhone(payment.customerPhone)
+    }, session);
+  }
 
-  const saleId = uuidv4();
-  const claimed = await db.payments.findOneAndUpdate(
-    { id: payment.id, saleId: null },
-    { $set: { saleId } },
-    { returnDocument: 'after' }
-  );
-  if (!claimed) return null;
-
-  const method = payment.paymentMethod === 'cash' ? 'cash' : 'upi';
-  await new db.sales({
-    id: saleId,
-    shopId: payment.shopId,
-    customerId: isRealCustomer(payment.customerId) ? payment.customerId : undefined,
-    customerName: payment.customerName,
-    amount: saleAmount,
-    method,
-    items: [{ productId: `payment:${payment.id}`, name: `Counter payment (${payment.referenceNo})`, qty: 1, price: saleAmount }],
-    timestamp: new Date()
-  }).save();
-
-  return claimed;
+  const repayment = customer ? money(Math.min(customer.totalCredit || 0, deltaPaid)) : 0;
+  payment.creditApplied = money((payment.creditApplied || 0) + repayment);
+  const amount = money(payment.amountPaid - payment.creditApplied);
+  if (final && amount > 0) {
+    const id = uuidv4();
+    const sale = new db.sales({
+      id, shopId, customerId: customer?.id, customerName: customer?.name || payment.customerName,
+      invoiceNumber: 'INV-' + id.toUpperCase(), isDemo: isSampleCustomer(customer),
+      amount,
+      method: ['cash', 'card', 'upi'].includes(payment.paymentMethod) ? payment.paymentMethod : 'upi',
+      items: [{ productId: 'payment:' + payment.id, name: 'Counter payment (' + payment.referenceNo + ')', qty: 1, price: amount }]
+    });
+    await sale.save({ session });
+    await persistPurchase(customer, sale, session, { creditDelta: -repayment, paidDelta: money(amount + repayment) });
+    payment.saleId = sale.id;
+    payment.invoiceNumber = sale.invoiceNumber;
+    if (customer) payment.customerId = customer.id;
+  } else if (customer && repayment > 0) {
+    customer.totalCredit = money(customer.totalCredit - repayment);
+    customer.amountPaid = money((customer.amountPaid || 0) + repayment);
+    customer.paymentStatus = customer.totalCredit ? 'Partially Paid' : 'Paid';
+    await customer.save({ session });
+  }
 }
 
-// Helper: Apply verified payment success to database & customer ledger
+// Apply provider confirmation and its resulting bill or credit repayment atomically.
 async function applyPaymentSuccess({ payment, paidAmount, paymentId, utr, method, eventId, updatedBy, note }) {
-  // 1. Idempotency Check: Don't process twice if already Successful / Paid
-  if (payment.status === 'Successful' || payment.status === 'Paid') {
-    return { payment, duplicate: true };
-  }
+  const result = await billingTransaction(async session => {
+    const current = await db.payments.findOne({ _id: payment._id, shopId: payment.shopId }).session(session);
+    if (['Successful', 'Paid'].includes(current.status)) return { payment: current, duplicate: true };
 
-  const oldStatus = payment.status;
-  const verifiedPaidAmount = Number(paidAmount) || payment.amount;
-
-  const auditEntry = {
-    status: 'Successful',
-    updatedBy: updatedBy || 'Merchant Payment Provider (Verified)',
-    note: note || `Payment of ₹${verifiedPaidAmount} verified by payment provider. UTR: ${utr || paymentId || 'N/A'}`,
-    timestamp: new Date()
-  };
-
-  let updatedPayment = await db.payments.findOneAndUpdate(
-    { id: payment.id },
-    {
-      $set: {
-        status: 'Successful',
-        amountPaid: verifiedPaidAmount,
-        balanceRemaining: 0,
-        gatewayPaymentId: paymentId || payment.gatewayPaymentId,
-        upiTransactionRef: utr || payment.upiTransactionRef || paymentId,
-        paymentMethod: method || payment.paymentMethod || 'upi',
-        verifiedAt: new Date(),
-        webhookReceivedAt: new Date(),
-        webhookEventId: eventId || payment.webhookEventId,
-        amountVerified: true
-      },
-      $push: { auditTrail: auditEntry }
-    },
-    { new: true }
-  );
-
-  // 2. Automatically update Customer Khata/Credit and spending ledger
-  let creditApplied = 0;
-  if (isRealCustomer(payment.customerId)) {
-    try {
-      const customer = await db.customers.findOne({ id: payment.customerId });
-      if (customer) {
-        const creditPayment = Math.min(customer.totalCredit || 0, verifiedPaidAmount);
-        creditApplied = creditPayment;
-        const newCredit = Math.max(0, (customer.totalCredit || 0) - creditPayment);
-        const newAmountPaidCust = (customer.amountPaid || 0) + verifiedPaidAmount;
-        const newTotalSpent = (customer.totalSpent || 0) + (customer.totalCredit > 0 ? 0 : verifiedPaidAmount);
-        const paymentStatus = newCredit === 0 ? 'Paid' : 'Partially Paid';
-
-        await db.customers.findOneAndUpdate(
-          { id: customer.id },
-          {
-            $set: {
-              totalCredit: newCredit,
-              amountPaid: newAmountPaidCust,
-              totalSpent: newTotalSpent,
-              paymentStatus,
-              lastVisit: new Date()
-            }
-          }
-        );
-      }
-    } catch (custErr) {
-      console.error('Failed to update customer Khata ledger on payment success:', custErr);
-    }
-  }
-
-  updatedPayment = (await recordSaleForPayment(updatedPayment, verifiedPaidAmount, creditApplied)) || updatedPayment;
-
+    const previousPaid = current.amountPaid || 0;
+    const verifiedPaidAmount = Number(paidAmount) || current.amount;
+    current.set({
+      status: 'Successful', amountPaid: verifiedPaidAmount, balanceRemaining: 0,
+      gatewayPaymentId: paymentId || current.gatewayPaymentId,
+      upiTransactionRef: utr || current.upiTransactionRef || paymentId,
+      paymentMethod: method || current.paymentMethod || 'upi',
+      verifiedAt: new Date(), webhookReceivedAt: new Date(),
+      webhookEventId: eventId || current.webhookEventId, amountVerified: true
+    });
+    current.auditTrail.push({
+      status: 'Successful', updatedBy: updatedBy || 'Merchant Payment Provider (Verified)',
+      note: note || 'Payment verified by the payment provider'
+    });
+    await applyCounterLedger(current, previousPaid, true, session);
+    await current.save({ session });
+    return { payment: current, duplicate: false };
+  });
+  if (result.duplicate) return result;
+  const updatedPayment = result.payment;
   // 3. Emit real-time updates for SSE listeners and connected clients
   paymentEmitter.emit(`payment_updated_${updatedPayment.id}`, updatedPayment);
   paymentEmitter.emit(`payment_updated_${updatedPayment.referenceNo}`, updatedPayment);
@@ -244,7 +215,7 @@ async function applyPaymentFailure({ payment, reason, updatedBy, eventId }) {
   };
 
   const updatedPayment = await db.payments.findOneAndUpdate(
-    { id: payment.id },
+    { _id: payment._id, shopId: payment.shopId, status: { $nin: ['Paid', 'Successful'] } },
     {
       $set: {
         status: 'Failed',
@@ -256,6 +227,8 @@ async function applyPaymentFailure({ payment, reason, updatedBy, eventId }) {
     },
     { new: true }
   );
+
+  if (!updatedPayment) return db.payments.findOne({ _id: payment._id, shopId: payment.shopId });
 
   paymentEmitter.emit(`payment_updated_${updatedPayment.id}`, updatedPayment);
   paymentEmitter.emit(`payment_updated_${updatedPayment.referenceNo}`, updatedPayment);
@@ -697,8 +670,8 @@ router.post('/', async (req, res) => {
   try {
     const { customerId, customerName, customerPhone, amount, paymentMethod, saleId, invoiceNumber, notes, purpose } = req.body;
 
-    const numAmount = Math.round(Number(amount));
-    if (!numAmount || numAmount <= 0) {
+    const numAmount = money(Number(amount));
+    if (!Number.isFinite(numAmount) || numAmount <= 0) {
       return res.status(400).json({ error: 'A valid payment amount greater than ₹0 is required' });
     }
 
@@ -708,18 +681,17 @@ router.post('/', async (req, res) => {
     const referenceNo = `ANT-PAY-${timestampCode}-${randomSuffix}`;
     const paymentId = `PAY-${referenceNo}`;
 
-    // Verify Customer linkage
     let matchedCustomer = null;
-    if (customerId && customerId !== 'walk-in') {
+    if (isRealCustomer(customerId)) {
       matchedCustomer = await db.customers.findOne({ id: customerId, shopId: req.shopId });
-    }
-    if (!matchedCustomer && customerName && customerName !== 'Walk-in Customer' && customerName !== 'Counter Customer') {
-      matchedCustomer = await db.customers.findOne({ name: customerName, shopId: req.shopId });
+      if (!matchedCustomer) return res.status(404).json({ error: 'Customer not found in this shop' });
+    } else if (purpose !== 'checkout' && normalizePhone(customerPhone)) {
+      matchedCustomer = await findByPhone(req.shopId, normalizePhone(customerPhone), null);
     }
 
-    const custId = matchedCustomer ? matchedCustomer.id : (customerId || 'walk-in');
-    const custName = matchedCustomer ? matchedCustomer.name : (customerName || 'Walk-in Customer');
-    const custPhone = matchedCustomer ? matchedCustomer.phone : (customerPhone || '');
+    const custId = matchedCustomer?.id || 'walk-in';
+    const custName = matchedCustomer?.name || customerName || 'Walk-in Customer';
+    const custPhone = matchedCustomer?.phone || customerPhone || '';
 
     const gatewayConfig = getGatewayConfig();
 
@@ -759,7 +731,7 @@ router.post('/', async (req, res) => {
         const orderRes = await axios.post(
           'https://api.razorpay.com/v1/orders',
           {
-            amount: numAmount * 100, // Razorpay takes paise
+            amount: Math.round(numAmount * 100), // Razorpay takes paise
             currency: 'INR',
             receipt: referenceNo,
             notes: {
@@ -792,7 +764,7 @@ router.post('/', async (req, res) => {
               name: `${custName.substring(0, 18)} Bill`,
               usage: 'single_use',
               fixed_amount: true,
-              payment_amount: numAmount * 100,
+              payment_amount: Math.round(numAmount * 100),
               description: `Payment for Ref #${referenceNo}`,
               notes: { referenceNo }
             },
@@ -954,116 +926,35 @@ router.put('/:id/status', async (req, res) => {
       query.shopId = req.shopId;
     }
 
-    const payment = await db.payments.findOne(query);
+    const updatedPayment = await billingTransaction(async session => {
+      const payment = await db.payments.findOne(query).session(session);
+      if (!payment) throw new BillingError(404, 'Payment record not found');
+      if (['Paid', 'Successful'].includes(payment.status)) return payment;
 
-    if (!payment) {
-      return res.status(404).json({ error: 'Payment record not found' });
-    }
-
-    const oldStatus = payment.status;
-    let newAmountPaid = payment.amountPaid || 0;
-    let newBalanceRemaining = payment.balanceRemaining !== undefined ? payment.balanceRemaining : payment.amount;
-    let verifiedAt = payment.verifiedAt;
-
-    if (status === 'Successful' || status === 'Paid') {
-      newAmountPaid = payment.amount;
-      newBalanceRemaining = 0;
-      verifiedAt = new Date();
-    } else if (status === 'Partially Paid') {
-      const parsedPartial = Number(amountPaid);
-      newAmountPaid = (!isNaN(parsedPartial) && parsedPartial > 0) ? parsedPartial : (payment.amountPaid || 0);
-      newBalanceRemaining = Math.max(0, payment.amount - newAmountPaid);
-    } else if (status === 'Failed' || status === 'Cancelled') {
-      newAmountPaid = 0;
-      newBalanceRemaining = payment.amount;
-    }
-
-    const auditEntry = {
-      status,
-      updatedBy: updatedBy || 'Shop Owner (Manual Verification)',
-      note: note || `Status changed from ${oldStatus} to ${status}${upiTransactionRef ? ` (Ref: ${upiTransactionRef})` : ''}`,
-      timestamp: new Date()
-    };
-
-    const setFields = {
-      status,
-      amountPaid: newAmountPaid,
-      balanceRemaining: newBalanceRemaining,
-      verifiedAt: (status === 'Successful' || status === 'Paid') ? (verifiedAt || new Date()) : payment.verifiedAt
-    };
-
-    if (upiTransactionRef && upiTransactionRef.trim()) {
-      setFields.upiTransactionRef = upiTransactionRef.trim();
-    }
-
-    let updatedPayment = await db.payments.findOneAndUpdate(
-      { _id: payment._id },
-      {
-        $set: setFields,
-        $push: { auditTrail: auditEntry }
-      },
-      { returnDocument: 'after', new: true }
-    );
-
-    if (!updatedPayment) {
-      return res.status(500).json({ error: 'Failed to apply status update to payment document' });
-    }
-
-    const becamePaid = (status === 'Successful' || status === 'Paid') && oldStatus !== 'Paid' && oldStatus !== 'Successful';
-    let creditApplied = 0;
-
-    // Update customer credit & amountPaid ledger if applicable
-    if (isRealCustomer(payment.customerId)) {
-      try {
-        const customer = await db.customers.findOne({ id: payment.customerId, shopId: req.shopId });
-        if (customer) {
-          if (becamePaid) {
-            const creditPayment = Math.min(customer.totalCredit || 0, payment.amount);
-            creditApplied = creditPayment;
-            const newCredit = Math.max(0, (customer.totalCredit || 0) - creditPayment);
-            const newAmountPaidCust = (customer.amountPaid || 0) + payment.amount;
-            const newTotalSpent = (customer.totalSpent || 0) + (customer.totalCredit > 0 ? 0 : payment.amount);
-            const paymentStatus = newCredit === 0 ? 'Paid' : 'Partially Paid';
-
-            await db.customers.findOneAndUpdate(
-              { id: customer.id, shopId: req.shopId },
-              { 
-                $set: { 
-                  totalCredit: newCredit,
-                  amountPaid: newAmountPaidCust,
-                  totalSpent: newTotalSpent,
-                  paymentStatus,
-                  lastVisit: new Date()
-                } 
-              }
-            );
-          } else if (status === 'Partially Paid') {
-            const deltaPaid = Math.max(0, newAmountPaid - (payment.amountPaid || 0));
-            const newCredit = Math.max(0, (customer.totalCredit || 0) - deltaPaid);
-            const newAmountPaidCust = (customer.amountPaid || 0) + deltaPaid;
-            const paymentStatus = newCredit === 0 ? 'Paid' : 'Partially Paid';
-
-            await db.customers.findOneAndUpdate(
-              { id: customer.id, shopId: req.shopId },
-              { 
-                $set: { 
-                  totalCredit: newCredit,
-                  amountPaid: newAmountPaidCust,
-                  paymentStatus,
-                  lastVisit: new Date()
-                } 
-              }
-            );
-          }
+      const previousPaid = payment.amountPaid || 0;
+      const final = ['Paid', 'Successful'].includes(status);
+      payment.status = status;
+      if (final) {
+        payment.amountPaid = payment.amount;
+        payment.verifiedAt = new Date();
+      } else if (status === 'Partially Paid') {
+        const partial = Number(amountPaid);
+        if (!Number.isFinite(partial) || partial <= 0 || partial >= payment.amount) {
+          throw new BillingError(400, 'Partial payment must be less than the full amount');
         }
-      } catch (custErr) {
-        console.warn('Customer Khata update non-critical warning:', custErr.message);
+        payment.amountPaid = Math.max(previousPaid, money(partial));
       }
-    }
-
-    if (becamePaid) {
-      updatedPayment = (await recordSaleForPayment(updatedPayment, payment.amount, creditApplied)) || updatedPayment;
-    }
+      payment.balanceRemaining = money(Math.max(0, payment.amount - payment.amountPaid));
+      if (typeof upiTransactionRef === 'string' && upiTransactionRef.trim()) {
+        payment.upiTransactionRef = upiTransactionRef.trim();
+      }
+      payment.auditTrail.push({
+        status, updatedBy: updatedBy || 'Shop Owner (Manual Verification)',
+        note: note || 'Payment status changed to ' + status
+      });
+      if (final || status === 'Partially Paid') await applyCounterLedger(payment, previousPaid, final, session);
+      return payment.save({ session });
+    });
 
     paymentEmitter.emit(`payment_updated_${updatedPayment.id}`, updatedPayment);
     paymentEmitter.emit(`payment_updated_${updatedPayment.referenceNo}`, updatedPayment);
@@ -1071,6 +962,7 @@ router.put('/:id/status', async (req, res) => {
 
     res.json(updatedPayment);
   } catch (err) {
+    if (err instanceof BillingError) return res.status(err.status).json({ error: err.message });
     console.error('Update payment status error:', err);
     res.status(500).json({ error: 'Failed to update payment status: ' + err.message });
   }

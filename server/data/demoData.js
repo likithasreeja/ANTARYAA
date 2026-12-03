@@ -250,6 +250,7 @@ function generateDemoDataset(shopId) {
 }
 
 module.exports = {
+  demoCustomerIds: DEMO_CUSTOMERS_SPEC.map(customer => customer.id),
   DEMO_PRODUCTS,
   DEMO_CUSTOMERS_META: DEMO_CUSTOMERS_SPEC,
   generateDemoDataset

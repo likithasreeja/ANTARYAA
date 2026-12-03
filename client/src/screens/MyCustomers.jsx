@@ -1,29 +1,32 @@
 import { useState, useEffect, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
+import { parseCustomerSheet, CUSTOMER_SHEET_ACCEPT } from '../utils/customerSheet';
 import { 
   Search, UserPlus, Phone, CreditCard, ArrowLeft, X, Download, 
   Users, TrendingUp, Sparkles, ShoppingBag, ShieldCheck, HelpCircle,
   Clock, AlertCircle, ChevronRight, ChevronLeft, CheckCircle2, DollarSign, BarChart3,
   PieChart as PieIcon, PhoneCall, RefreshCw, Eye, QrCode, Edit3, Trash2, Upload
 } from 'lucide-react';
-import { parseCustomerSheet, CUSTOMER_SHEET_ACCEPT } from '../utils/customerSheet';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 import { trackEvent } from '../utils/analytics';
 import { SkeletonList } from '../components/Skeleton';
 import PaymentQRModal from '../components/PaymentQRModal';
+import { generateInvoice } from '../utils/generateInvoice';
 import { 
   BarChart, Bar, LineChart, Line, AreaChart, Area, PieChart, Pie, Cell, 
   XAxis, YAxis, Tooltip, ResponsiveContainer, Legend 
 } from 'recharts';
 
 export default function MyCustomers() {
-  const { showToast } = useStore();
+  const { shop, showToast, saleVersion } = useStore();
   const navigate = useNavigate();
 
   const [customers, setCustomers] = useState([]);
   const [analytics, setAnalytics] = useState(null);
+  const [showSampleCharts, setShowSampleCharts] = useState(false);
+  const [sampleAnalytics, setSampleAnalytics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadingSeed, setLoadingSeed] = useState(false);
   const [activeTab, setActiveTab] = useState('list'); // 'list' | 'analytics' | 'segmentation'
@@ -41,7 +44,6 @@ export default function MyCustomers() {
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newCity, setNewCity] = useState('');
-  const [newSegment, setNewSegment] = useState('New');
   const [newCredit, setNewCredit] = useState(0);
 
   // Edit Customer States
@@ -50,8 +52,6 @@ export default function MyCustomers() {
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editCity, setEditCity] = useState('');
-  const [editSegment, setEditSegment] = useState('Regular');
-  const [editStatus, setEditStatus] = useState('Active');
   const [editCredit, setEditCredit] = useState(0);
 
   // Delete Customer States
@@ -66,6 +66,13 @@ export default function MyCustomers() {
   const [selectedCustomerId, setSelectedCustomerId] = useState(null);
   const [customerDetails, setCustomerDetails] = useState(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState(null);
+  const detailsRequest = useRef(0);
+  const invoicePanel = useRef(null);
+
+  useEffect(() => {
+    if (selectedInvoiceId) invoicePanel.current?.scrollIntoView({ block: 'nearest' });
+  }, [selectedInvoiceId]);
 
   // Credit payment inside card/modal
   const [payingCustomerId, setPayingCustomerId] = useState(null);
@@ -86,13 +93,15 @@ export default function MyCustomers() {
       if (refreshing || document.hidden || version !== customerLoadVersion.current) return;
       refreshing = true;
       try {
-        const [list, charts] = await Promise.all([
+        const [list, charts, details] = await Promise.all([
           api.getCustomers({ sort: 'recent' }),
-          activeTab === 'list' ? null : api.getCustomerAnalytics().catch(() => null)
+          api.getCustomerAnalytics().catch(() => null),
+          selectedCustomerId ? api.getCustomerDetails(selectedCustomerId).catch(() => null) : null
         ]);
         if (!disposed && version === customerLoadVersion.current) {
           setCustomers(list);
           if (charts) setAnalytics(charts);
+          if (details) setCustomerDetails(details);
         }
       } catch (err) {
         if (!disposed) console.error('Error refreshing customers:', err);
@@ -101,7 +110,7 @@ export default function MyCustomers() {
       }
     };
 
-    if (activeTab !== 'list') refreshCustomerData();
+    if (saleVersion > 0) refreshCustomerData();
     const timer = window.setInterval(refreshCustomerData, 3000);
     document.addEventListener('visibilitychange', refreshCustomerData);
     return () => {
@@ -109,7 +118,7 @@ export default function MyCustomers() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshCustomerData);
     };
-  }, [loading, activeTab]);
+  }, [loading, saleVersion, selectedCustomerId]);
 
   const loadAllCustomerData = async () => {
     const version = ++customerLoadVersion.current;
@@ -181,20 +190,26 @@ export default function MyCustomers() {
   };
 
   const handleOpenDetails = async (customerId) => {
+    const request = ++detailsRequest.current;
     setSelectedCustomerId(customerId);
+    setSelectedInvoiceId(null);
+    setCustomerDetails(null);
     setLoadingDetails(true);
     try {
       const details = await api.getCustomerDetails(customerId);
+      if (request !== detailsRequest.current) return;
       setCustomerDetails(details);
       trackEvent('customer_viewed', { 
         customer_id: customerId, 
         segment: details?.customer?.customerType || 'Regular' 
       });
     } catch (err) {
+      if (request !== detailsRequest.current) return;
       console.error(err);
       showToast('Could not load customer purchase history', 'error');
+      setSelectedCustomerId(null);
     }
-    setLoadingDetails(false);
+    if (request === detailsRequest.current) setLoadingDetails(false);
   };
 
   const handleAddCustomer = async () => {
@@ -207,7 +222,6 @@ export default function MyCustomers() {
         name: newName.trim(), 
         phone: newPhone.trim(),
         city: newCity.trim() || 'Local Area',
-        customerType: newSegment || 'New',
         totalCredit: Number(newCredit) || 0
       });
       trackEvent('customer_added', {
@@ -221,7 +235,6 @@ export default function MyCustomers() {
       setNewPhone('');
       setNewCity('');
       setNewCredit(0);
-      setNewSegment('New');
       loadAllCustomerData();
     } catch (err) {
       showToast(err.message || 'Failed to add customer', 'error');
@@ -233,8 +246,6 @@ export default function MyCustomers() {
     setEditName(customer.name || '');
     setEditPhone(customer.phone || '');
     setEditCity(customer.city || 'Local Area');
-    setEditSegment(customer.customerType || 'Regular');
-    setEditStatus(customer.status || 'Active');
     setEditCredit(customer.totalCredit || 0);
     setShowEditModal(true);
   };
@@ -249,8 +260,6 @@ export default function MyCustomers() {
         name: editName.trim(),
         phone: editPhone.trim(),
         city: editCity.trim(),
-        customerType: editSegment,
-        status: editStatus,
         totalCredit: Number(editCredit) || 0
       });
       showToast(`${editName} updated successfully!`, 'success');
@@ -336,7 +345,7 @@ export default function MyCustomers() {
     showToast('Customer analytics ledger exported to CSV! 📥');
   };
 
-  const fmt = (amount) => `₹${Math.round(amount || 0).toLocaleString('en-IN')}`;
+  const fmt = amount => !Number.isFinite(amount) ? '—' : '₹' + amount.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
   const filteredCustomers = customers.filter(c => {
     if (searchTerm) {
@@ -379,25 +388,24 @@ export default function MyCustomers() {
     );
   }
 
-  const totalCustRevenue = customers.reduce((s, c) => s + (c.totalSpent || 0), 0);
-  const totalCustOrders = customers.reduce((s, c) => s + (c.totalTransactions || 0), 0);
-  const computedAov = totalCustOrders > 0 ? Math.round(totalCustRevenue / totalCustOrders) : 0;
-  const computedTxPerCust = customers.length > 0 ? (totalCustOrders / customers.length).toFixed(1) : '0';
+  const summary = analytics?.summary || {};
+  const chartData = showSampleCharts ? sampleAnalytics?.charts : analytics?.charts;
 
-  const summary = {
-    totalCustomers: customers.length,
-    activeCustomers: customers.filter(c => c.status === 'Active').length,
-    newCustomers: customers.filter(c => c.customerType === 'New').length,
-    regularCustomers: customers.filter(c => c.customerType === 'Regular').length,
-    highValueCustomers: customers.filter(c => c.customerType === 'High Value').length,
-    atRiskCustomers: customers.filter(c => c.customerType === 'At Risk').length,
-    inactiveCustomers: customers.filter(c => c.customerType === 'Inactive').length,
-    totalCustomerRevenue: totalCustRevenue,
-    averageCustomerSpend: customers.length > 0 ? Math.round(totalCustRevenue / customers.length) : 0,
-    averageOrderValue: computedAov,
-    averageTxPerCustomer: computedTxPerCust,
-    totalCreditOutstanding: customers.reduce((s, c) => s + (c.totalCredit || 0), 0)
+  const toggleSampleCharts = async () => {
+    if (showSampleCharts) {
+      setShowSampleCharts(false);
+      return;
+    }
+    try {
+      setSampleAnalytics(await api.getCustomerAnalytics({ sample: true }));
+      setShowSampleCharts(true);
+    } catch (err) {
+      showToast(err.message || 'Could not load sample charts', 'error');
+    }
   };
+  const selectedInvoice = customerDetails?.sales?.find(sale => sale.id === selectedInvoiceId);
+  const formatDate = date => date ? new Date(date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—';
+  const directoryCount = segment => customers.filter(customer => customer.customerType === segment).length;
 
   return (
     <div className="page" style={{ paddingTop: 16, paddingBottom: 80 }}>
@@ -421,6 +429,13 @@ export default function MyCustomers() {
         </div>
 
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button className="btn btn-secondary" onClick={() => importInputRef.current?.click()} disabled={!!importProgress}
+            title="CSV or Excel with columns: Name, Phone, City, Amount Paid, Outstanding Balance, Date of Purchase"
+            style={{ padding: '9px 14px', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Upload size={16} /> {importProgress || 'Upload Customers'}
+          </button>
+          <input ref={importInputRef} type="file" accept={CUSTOMER_SHEET_ACCEPT} style={{ display: 'none' }}
+            onChange={e => { handleImportFile(e.target.files[0]); e.target.value = ''; }} />
           <button 
             className="btn" 
             onClick={handleLoadDemoCustomers} 
@@ -436,15 +451,7 @@ export default function MyCustomers() {
             {loadingSeed ? 'Syncing...' : 'Reload Sample Customers'}
           </button>
 
-          <button className="btn btn-secondary" onClick={() => importInputRef.current?.click()} disabled={!!importProgress}
-            title="CSV or Excel with columns: Name, Phone, City, Amount Paid, Outstanding Balance, Date of Purchase"
-            style={{ padding: '9px 14px', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Upload size={16} /> {importProgress || 'Upload Customers'}
-          </button>
-          <input ref={importInputRef} type="file" accept={CUSTOMER_SHEET_ACCEPT} style={{ display: 'none' }}
-            onChange={e => { handleImportFile(e.target.files[0]); e.target.value = ''; }} />
-
-          <button className="btn btn-secondary" onClick={handleExportCSV}style={{ padding: '9px 14px', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button className="btn btn-secondary" onClick={handleExportCSV} style={{ padding: '9px 14px', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: 6 }}>
             <Download size={16} /> Export CSV
           </button>
 
@@ -455,7 +462,7 @@ export default function MyCustomers() {
       </div>
 
       {/* ─── 9 KEY METRICS KPI GRID ─── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14, marginBottom: 24 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 14, marginBottom: 24 }}>
         
         {/* Total Customers */}
         <div className="bento-card" style={{ padding: '16px 20px', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--glass-border)' }}>
@@ -463,10 +470,10 @@ export default function MyCustomers() {
             <Users size={16} color="#38bdf8" /> Total Customers
           </div>
           <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.8rem', fontWeight: 900, color: 'white', margin: '4px 0 2px' }}>
-            {summary.totalCustomers}
+            {summary.totalCustomers ?? '—'}
           </div>
           <div style={{ fontSize: '0.72rem', color: '#34d399', fontWeight: 600 }}>
-            {summary.activeCustomers} active recently
+            {summary.activeCustomers ?? '—'} active
           </div>
         </div>
 
@@ -505,7 +512,7 @@ export default function MyCustomers() {
             {fmt(summary.averageOrderValue)}
           </div>
           <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-            Per bill average
+            {summary.totalTransactions ?? '—'} linked bills
           </div>
         </div>
 
@@ -515,7 +522,7 @@ export default function MyCustomers() {
             <Clock size={16} color="#60a5fa" /> Avg Orders / Customer
           </div>
           <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.8rem', fontWeight: 900, color: 'white', margin: '4px 0 2px' }}>
-            {summary.averageTxPerCustomer}
+            {summary.averageTxPerCustomer ?? '—'}
           </div>
           <div style={{ fontSize: '0.72rem', color: '#34d399', fontWeight: 600 }}>
             Strong repeat frequency
@@ -537,12 +544,23 @@ export default function MyCustomers() {
 
       </div>
 
+      {analytics && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
+          {analytics.segmentationRules.map(rule => (
+            <div key={rule.segment} className="bento-card" style={{ flex: '1 1 125px', padding: '10px 14px' }}>
+              <span style={{ color: rule.color }}>{rule.segment}</span>
+              <strong style={{ display: 'block', fontSize: '1.15rem' }}>{rule.count}</strong>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* ─── SECTION NAVIGATION TABS ─── */}
-      <div style={{ display: 'flex', gap: 10, borderBottom: '1px solid var(--glass-border)', paddingBottom: 12, marginBottom: 24 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, borderBottom: '1px solid var(--glass-border)', paddingBottom: 12, marginBottom: 24 }}>
         {[
           { id: 'list', label: `Customer Directory (${customers.length})`, icon: Users },
-          { id: 'analytics', label: 'Customer Analytics Charts (6)', icon: BarChart3 },
-          { id: 'segmentation', label: 'Explainable Segmentation Rules', icon: ShieldCheck }
+          { id: 'analytics', label: 'Analytics Charts', icon: BarChart3 },
+          { id: 'segmentation', label: 'Segmentation Rules', icon: ShieldCheck }
         ].map(tab => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -577,7 +595,7 @@ export default function MyCustomers() {
           {/* Search & Segment Filters */}
           <div style={{ display: 'flex', gap: 12, marginBottom: 20, flexWrap: 'wrap', alignItems: 'center' }}>
             <div style={{
-              flex: 1, minWidth: 280, display: 'flex', alignItems: 'center',
+              flex: '1 1 280px', minWidth: 0, display: 'flex', alignItems: 'center',
               background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.12)',
               borderRadius: '12px', padding: '0 14px'
             }}>
@@ -592,7 +610,7 @@ export default function MyCustomers() {
                   if (e.target.value.length > 2) trackEvent('search_used', { search_scope: 'customers', query_length: e.target.value.length });
                 }}
                 style={{
-                  flex: 1, background: 'transparent', border: 'none', color: 'white',
+                  flex: 1, minWidth: 0, background: 'transparent', border: 'none', color: 'white',
                   padding: '14px 10px', fontSize: '0.92rem', outline: 'none'
                 }}
               />
@@ -600,14 +618,14 @@ export default function MyCustomers() {
             </div>
 
             {/* Segment Filter Pills */}
-            <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
+            <div style={{ display: 'flex', gap: 8, minWidth: 0, maxWidth: '100%', overflowX: 'auto', paddingBottom: 4 }}>
               {[
                 { id: 'all', label: 'All Customers' },
-                { id: 'High Value', label: `High Value (${summary.highValueCustomers})` },
-                { id: 'Regular', label: `Regular (${summary.regularCustomers})` },
-                { id: 'New', label: `New (${summary.newCustomers})` },
-                { id: 'At Risk', label: `At Risk (${summary.atRiskCustomers})` },
-                { id: 'Inactive', label: `Inactive (${summary.inactiveCustomers})` },
+                { id: 'High Value', label: `High Value (${directoryCount('High Value')})` },
+                { id: 'Regular', label: `Regular (${directoryCount('Regular')})` },
+                { id: 'New', label: `New (${directoryCount('New')})` },
+                { id: 'At Risk', label: `At Risk (${directoryCount('At Risk')})` },
+                { id: 'Inactive', label: `Inactive (${directoryCount('Inactive')})` },
                 { id: 'credit', label: 'Has Credit Balance' }
               ].map(pill => (
                 <button
@@ -642,7 +660,7 @@ export default function MyCustomers() {
                   : "Try clearing your search query or selecting 'All Customers'."}
               </p>
               {customers.length === 0 && (
-                <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
                   <button className="btn btn-primary" onClick={() => setShowAddModal(true)}>
                     <UserPlus size={16} /> Add First Customer
                   </button>
@@ -654,7 +672,7 @@ export default function MyCustomers() {
             </div>
           ) : (
             <>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 16 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))', gap: 16 }}>
                 {paginatedCustomers.map((c, i) => {
                   const segStyle = getSegmentColor(c.customerType);
                   const isPaying = payingCustomerId === c.id;
@@ -665,7 +683,7 @@ export default function MyCustomers() {
                   const paymentStatus = c.paymentStatus || (hasCredit ? (amountPaid > 0 ? 'Partially Paid' : 'Pending') : 'Paid');
                   const lastDateStr = c.lastVisit 
                     ? new Date(c.lastVisit).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })
-                    : 'Recent';
+                    : '—';
 
                   return (
                     <motion.div
@@ -693,11 +711,12 @@ export default function MyCustomers() {
                               {c.name[0]?.toUpperCase()}
                             </div>
                             <div>
-                              <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'white' }}>
+                              <button className="btn btn-ghost" onClick={() => handleOpenDetails(c.id)}
+                                style={{ padding: 0, fontWeight: 800, fontSize: '1.05rem', color: 'white', textAlign: 'left' }}>
                                 {c.name}
-                              </div>
-                              <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                                ID: <span style={{ color: 'white', fontWeight: 600 }}>{c.id}</span> • {c.city || 'Local Area'}
+                              </button>
+                              <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>
+                                ID: <span style={{ color: 'white', fontWeight: 600 }}>{c.id}</span> • {c.city || '—'}{c.isDemo ? ' • Sample' : ''}
                               </div>
                             </div>
                           </div>
@@ -713,7 +732,7 @@ export default function MyCustomers() {
 
                         {/* Phone & Payment Status Bar */}
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: 12, padding: '6px 10px', background: 'rgba(255,255,255,0.02)', borderRadius: '8px' }}>
-                          <span>📱 {c.phone || '+91 98765 43210'}</span>
+                          <span>📱 {c.phone || '—'}</span>
                           <span style={{
                             fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: '6px',
                             color: paymentStatus === 'Paid' ? '#34d399' : paymentStatus === 'Partially Paid' ? '#fbbf24' : '#fb7185',
@@ -913,7 +932,32 @@ export default function MyCustomers() {
       {/* ========================================================================= */}
       {activeTab === 'analytics' && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(480px, 1fr))', gap: 20 }}>
+          {customers.some(customer => customer.isDemo) && (
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 16 }}>
+              <button className="btn btn-secondary btn-sm" onClick={toggleSampleCharts}>
+                {showSampleCharts ? 'Show shop charts' : 'Preview sample charts'}
+              </button>
+              {showSampleCharts && <span>Sample data preview</span>}
+            </div>
+          )}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))', gap: 20 }}>
+            {[
+              { title: 'Customer Growth', field: 'totalCustomers', color: '#3b82f6', label: 'Total customers' },
+              { title: 'Monthly Customer Revenue', field: 'revenue', color: '#34d399', label: 'Revenue' }
+            ].map(chart => (
+              <div className="bento-card" key={chart.field} style={{ padding: 16, minWidth: 0 }}>
+                <h3 style={{ fontSize: '1rem', margin: '0 0 12px' }}>{chart.title}</h3>
+                <ResponsiveContainer width="100%" height={230}>
+                  <BarChart data={chartData?.monthlyCustomers || []}>
+                    <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                    <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} width={55} />
+                    <Tooltip contentStyle={{ background: '#0f172a', border: '1px solid #334155' }}
+                      formatter={value => [chart.field === 'revenue' ? fmt(value) : value, chart.label]} />
+                    <Bar dataKey={chart.field} fill={chart.color} radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            ))}
             
             {/* Chart 1: Customer Revenue Distribution */}
             <div className="bento-card" style={{ padding: 22, background: 'var(--card-bg)', borderRadius: '20px', border: '1px solid var(--border-color)' }}>
@@ -928,7 +972,7 @@ export default function MyCustomers() {
               </div>
               <div style={{ height: 260, width: '100%' }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={analytics?.charts?.topRevenueCustomers || []} layout="vertical" margin={{ top: 5, right: 30, left: 40, bottom: 5 }}>
+                  <BarChart data={chartData?.topRevenueCustomers || []} layout="vertical" margin={{ top: 5, right: 30, left: 40, bottom: 5 }}>
                     <XAxis type="number" stroke="var(--text-secondary)" fontSize={11} tickFormatter={v => `₹${v/1000}k`} />
                     <YAxis dataKey="name" type="category" stroke="var(--text-secondary)" fontSize={11} width={90} />
                     <Tooltip 
@@ -954,7 +998,7 @@ export default function MyCustomers() {
               </div>
               <div style={{ height: 260, width: '100%' }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={analytics?.charts?.topFrequentCustomers || []} margin={{ top: 10, right: 10, left: -20, bottom: 20 }}>
+                  <BarChart data={chartData?.topFrequentCustomers || []} margin={{ top: 10, right: 10, left: -20, bottom: 20 }}>
                     <XAxis dataKey="name" stroke="var(--text-secondary)" fontSize={10} angle={-30} textAnchor="end" />
                     <YAxis stroke="var(--text-secondary)" fontSize={11} />
                     <Tooltip 
@@ -980,7 +1024,7 @@ export default function MyCustomers() {
               </div>
               <div style={{ height: 260, width: '100%' }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={analytics?.charts?.activityOverTime || []} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
+                  <AreaChart data={chartData?.activityOverTime || []} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
                     <defs>
                       <linearGradient id="actColor" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%" stopColor="#a855f7" stopOpacity={0.4}/>
@@ -1011,13 +1055,13 @@ export default function MyCustomers() {
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
-                      data={analytics?.charts?.paymentDistribution || []}
+                      data={chartData?.paymentDistribution || []}
                       cx="50%" cy="50%"
                       innerRadius={65} outerRadius={95}
                       paddingAngle={4}
                       dataKey="value"
                     >
-                      {(analytics?.charts?.paymentDistribution || []).map((entry, index) => (
+                      {(chartData?.paymentDistribution || []).map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
@@ -1041,7 +1085,7 @@ export default function MyCustomers() {
               </div>
               <div style={{ height: 260, width: '100%' }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={analytics?.charts?.topProductsPurchased || []} layout="vertical" margin={{ top: 5, right: 30, left: 60, bottom: 5 }}>
+                  <BarChart data={chartData?.topProductsPurchased || []} layout="vertical" margin={{ top: 5, right: 30, left: 60, bottom: 5 }}>
                     <XAxis type="number" stroke="var(--text-secondary)" fontSize={11} />
                     <YAxis dataKey="name" type="category" stroke="var(--text-secondary)" fontSize={10} width={100} />
                     <Tooltip 
@@ -1066,13 +1110,13 @@ export default function MyCustomers() {
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
-                      data={analytics?.charts?.segmentationBreakdown || []}
+                      data={chartData?.segmentationBreakdown || []}
                       cx="50%" cy="50%"
                       outerRadius={95}
                       dataKey="count"
                       label={({ name, percent }) => `${name} (${(percent * 100).toFixed(0)}%)`}
                     >
-                      {(analytics?.charts?.segmentationBreakdown || []).map((entry, index) => (
+                      {(chartData?.segmentationBreakdown || []).map((entry, index) => (
                         <Cell key={`seg-cell-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
@@ -1138,7 +1182,7 @@ export default function MyCustomers() {
                   </div>
                 </div>
 
-                <div style={{ background: 'rgba(0,0,0,0.3)', padding: '10px 16px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)', minWidth: 260 }}>
+                <div style={{ background: 'rgba(0,0,0,0.3)', padding: '10px 16px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)', width: 'min(100%, 260px)' }}>
                   <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 700, textTransform: 'uppercase' }}>Recommended Strategy</div>
                   <div style={{ fontSize: '0.82rem', color: '#38bdf8', fontWeight: 600, marginTop: 2 }}>{rule.action}</div>
                 </div>
@@ -1178,13 +1222,20 @@ export default function MyCustomers() {
                       {customerDetails?.customer?.name || 'Customer Details'}
                     </h3>
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                      ID: {customerDetails?.customer?.id} • Area: {customerDetails?.customer?.city} • 📱 {customerDetails?.customer?.phone}
+                      {customerDetails && <>
+                        <div style={{ overflowWrap: 'anywhere' }}>ID {customerDetails.customer.id}</div>
+                        <div>{customerDetails.customer.city || '—'} · {customerDetails.customer.phone || '—'}</div>
+                        <div>{customerDetails.customer.customerType} · {customerDetails.customer.status}</div>
+                        <div>Last purchase {formatDate(customerDetails.customer.lastVisit)}</div>
+                        {customerDetails.paymentMethods?.length > 0 && <div>Payment methods {customerDetails.paymentMethods.map(method => method.toUpperCase()).join(', ')}</div>}
+                      </>}
                     </div>
                   </div>
                 </div>
 
                 <button
-                  onClick={() => setSelectedCustomerId(null)}
+                  aria-label="Close customer profile"
+                  onClick={() => { detailsRequest.current++; setSelectedCustomerId(null); }}
                   style={{ background: 'rgba(255,255,255,0.08)', border: 'none', color: 'white', width: 34, height: 34, borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 >
                   <X size={18} />
@@ -1201,7 +1252,7 @@ export default function MyCustomers() {
                 ) : (
                   <div>
                     {/* Summary Metric Strip */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: 20 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10, marginBottom: 20 }}>
                       <div style={{ background: 'rgba(255,255,255,0.03)', padding: 12, borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)' }}>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>TOTAL SPENT</div>
                         <div style={{ fontSize: '1.2rem', fontWeight: 900, color: '#34d399' }}>{fmt(customerDetails?.customer?.totalSpent)}</div>
@@ -1237,34 +1288,53 @@ export default function MyCustomers() {
                       </div>
                     )}
 
-                    {/* Chronological Transaction History */}
-                    <div>
-                      <h4 style={{ fontSize: '0.92rem', fontWeight: 800, color: 'white', marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <span>📜 Transaction History ({customerDetails?.sales?.length || 0})</span>
-                        <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Chronological order</span>
-                      </h4>
-
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 300, overflowY: 'auto' }}>
-                        {customerDetails?.sales?.map((sale, sIdx) => (
-                          <div key={sIdx} style={{ padding: '12px 16px', background: 'rgba(255,255,255,0.025)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <div>
-                              <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'white' }}>
-                                {sale.items?.map(it => `${it.name} (x${it.qty || 1})`).join(', ') || 'Grocery Sale'}
-                              </div>
-                              <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                                {new Date(sale.timestamp).toLocaleString('en-IN', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })} • 
-                                <span style={{ textTransform: 'uppercase', color: sale.method === 'udhaar' ? '#f43f5e' : '#34d399', fontWeight: 700, marginLeft: 4 }}>
-                                  {sale.method}
-                                </span>
-                              </div>
-                            </div>
-                            <div style={{ fontSize: '1.05rem', fontWeight: 900, color: '#34d399' }}>
-                              {fmt(sale.amount)}
-                            </div>
-                          </div>
-                        ))}
+                    {customerDetails?.customer?.importedSpent > 0 && (
+                      <div style={{ marginBottom: 16, color: 'var(--text-secondary)' }}>
+                        Imported purchase balance {fmt(customerDetails.customer.importedSpent)}
+                        {' · '}Imported payments {fmt(customerDetails.customer.importedPaid)}
                       </div>
-                    </div>
+                    )}
+                    <h4 style={{ margin: '0 0 12px' }}>Purchase History ({customerDetails?.sales?.length || 0})</h4>
+                    {customerDetails?.sales?.length ? (
+                      <div style={{ overflowX: 'auto' }}>
+                        <table style={{ width: '100%', textAlign: 'left', borderSpacing: '8px 10px' }}>
+                          <thead><tr>{['Invoice', 'Date', 'Products', 'Quantity', 'Bill amount', 'Payment'].map(label => (
+                            <th key={label} scope="col">{label}</th>
+                          ))}</tr></thead>
+                          <tbody>{customerDetails.sales.map(sale => (
+                            <tr key={sale.id}>
+                              <td><button className="btn btn-secondary btn-sm" onClick={() => setSelectedInvoiceId(sale.id)}>{sale.invoiceNumber}</button></td>
+                              <td>{formatDate(sale.timestamp)}</td>
+                              <td>{sale.items?.map(item => item.name).join(', ') || '—'}</td>
+                              <td>{sale.items?.map(item => [item.qty ?? 1, item.unit].filter(Boolean).join(' ')).join(', ') || '—'}</td>
+                              <td>{fmt(sale.amount)}</td>
+                              <td>{sale.method?.toUpperCase()}</td>
+                            </tr>
+                          ))}</tbody>
+                        </table>
+                      </div>
+                    ) : <p style={{ color: 'var(--text-secondary)' }}>No purchases recorded.</p>}
+                    {selectedInvoice && (
+                      <div ref={invoicePanel} className="bento-card" style={{ marginTop: 16, padding: 14, overflowWrap: 'anywhere' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                          <strong>{selectedInvoice.invoiceNumber}</strong>
+                          <button className="btn btn-ghost btn-sm" onClick={() => setSelectedInvoiceId(null)}>Close invoice</button>
+                        </div>
+                        <p>{formatDate(selectedInvoice.timestamp)} · {selectedInvoice.method?.toUpperCase()}</p>
+                        <ul style={{ paddingLeft: 20 }}>
+                          {selectedInvoice.items?.map((item, index) => (
+                            <li key={item._id || index}>{item.name} · {item.qty ?? 1} {item.unit} × {fmt(item.price)} = {fmt(item.price * (item.qty ?? 1))}</li>
+                          ))}
+                        </ul>
+                        <strong>{fmt(selectedInvoice.amount)}</strong>
+                        <button className="btn btn-secondary btn-sm" style={{ margin: '8px 0 0 12px' }}
+                          onClick={() => generateInvoice({
+                            shop, invoiceNo: selectedInvoice.invoiceNumber, date: selectedInvoice.timestamp,
+                            customerName: selectedInvoice.customerName || customerDetails.customer.name,
+                            items: selectedInvoice.items, method: selectedInvoice.method, total: selectedInvoice.amount
+                          })}>Print invoice</button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1386,34 +1456,18 @@ export default function MyCustomers() {
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 20 }}>
-                <div>
-                  <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: 6, fontWeight: 600 }}>Customer Segment</label>
-                  <select
-                    className="input"
-                    value={newSegment}
-                    onChange={e => setNewSegment(e.target.value)}
-                    style={{ width: '100%', padding: '10px 12px', fontSize: '0.88rem', background: '#0c0a1e', color: 'white' }}
-                  >
-                    <option value="New">New</option>
-                    <option value="Regular">Regular</option>
-                    <option value="High Value">High Value</option>
-                    <option value="At Risk">At Risk</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: 6, fontWeight: 600 }}>Initial Khata (₹)</label>
-                  <input
-                    className="input"
-                    type="number"
-                    placeholder="0"
-                    value={newCredit}
-                    onChange={e => setNewCredit(e.target.value)}
-                    style={{ width: '100%', padding: '10px 12px', fontSize: '0.88rem' }}
-                  />
-                </div>
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: 6, fontWeight: 600 }}>Initial Khata (₹)</label>
+                <input
+                  className="input"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder="0"
+                  value={newCredit}
+                  onChange={e => setNewCredit(e.target.value)}
+                  style={{ width: '100%', padding: '10px 12px', fontSize: '0.88rem' }}
+                />
               </div>
 
               <div style={{ display: 'flex', gap: 10 }}>
@@ -1488,35 +1542,8 @@ export default function MyCustomers() {
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 14 }}>
-                <div>
-                  <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: 6, fontWeight: 600 }}>Segment</label>
-                  <select
-                    className="input"
-                    value={editSegment}
-                    onChange={e => setEditSegment(e.target.value)}
-                    style={{ width: '100%', padding: '10px 12px', fontSize: '0.88rem', background: '#0c0a1e', color: 'white' }}
-                  >
-                    <option value="High Value">High Value</option>
-                    <option value="Regular">Regular</option>
-                    <option value="New">New</option>
-                    <option value="At Risk">At Risk</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: 6, fontWeight: 600 }}>Status</label>
-                  <select
-                    className="input"
-                    value={editStatus}
-                    onChange={e => setEditStatus(e.target.value)}
-                    style={{ width: '100%', padding: '10px 12px', fontSize: '0.88rem', background: '#0c0a1e', color: 'white' }}
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
-                </div>
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: 14 }}>
+                {editingCustomer?.customerType} · {editingCustomer?.status}
               </div>
 
               <div style={{ marginBottom: 20 }}>

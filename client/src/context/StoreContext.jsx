@@ -9,6 +9,8 @@ export function StoreProvider({ children }) {
   const [shop, setShop] = useState(null);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
+  const [saleVersion, setSaleVersion] = useState(0);
+  const notifySale = () => setSaleVersion(version => version + 1);
   const [language, setLanguage] = useState('en'); // English-only UI
 
   // Centralized Data Caching for 0ms tab switching
@@ -114,6 +116,8 @@ export function StoreProvider({ children }) {
       toggleLanguage,
       cache,
       refreshAll,
+      saleVersion,
+      notifySale,
       getCachedProducts,
       getCachedCustomers,
       login,

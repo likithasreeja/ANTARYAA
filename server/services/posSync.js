@@ -3,11 +3,10 @@
 const { v4: uuidv4 } = require('uuid');
 const { db } = require('../db');
 
-const WALK_IN = 'walk-in customer';
+const { billingTransaction, invoiceNumber, isSampleCustomer, persistPurchase, resolveBuyer } = require('./customerBilling');
 
-const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const exactName = value => new RegExp(`^${escapeRegex(value)}$`, 'i');
-const lastTenDigits = value => String(value || '').replace(/\D/g, '').slice(-10);
+const escapeRegex = value => value.replace(/[.*+?^$\{}()|[\]\\]/g, '\\$&');
+const exactName = value => new RegExp('^' + escapeRegex(value) + '$', 'i');
 
 async function findPosShop(shopId) {
   if (shopId) return db.shops.findOne({ id: shopId });
@@ -23,12 +22,12 @@ async function findPosShop(shopId) {
 }
 
 // `product` is the live store product, with `quantity` already reduced by this bill.
-async function syncProduct(shopId, product, qtySold) {
+async function syncProduct(shopId, product, qtySold, session) {
   const id = `LIVE-${product.sku || product.id}`;
-  const existing = await db.products.findOne({ shopId, $or: [{ id }, { name: product.name }] });
+  const existing = await db.products.findOne({ shopId, $or: [{ id }, { name: product.name }] }).session(session);
 
   if (!existing) {
-    return db.products.create({
+    const record = new db.products({
       id,
       shopId,
       name: product.name,
@@ -41,94 +40,52 @@ async function syncProduct(shopId, product, qtySold) {
       quantity: Number(product.quantity),
       minStock: Number(product.min_stock)
     });
+    return record.save({ session });
   }
 
   // Products copied from the live store mirror its stock; the owner's own products are reduced.
   existing.quantity = existing.id === id
     ? Number(product.quantity)
     : Math.max(0, existing.quantity - qtySold);
-  return existing.save();
+  return existing.save({ session });
 }
 
-// Phone number identifies a customer; the name is used only when it can't clash.
-async function findOrCreateCustomer(shopId, name, phone) {
-  const digits = lastTenDigits(phone);
-  const isNamed = Boolean(name) && name.toLowerCase() !== WALK_IN;
-  if (!digits && !isNamed) return null;
-
-  if (digits) {
-    const withPhone = await db.customers.find({ shopId, phone: { $nin: ['', null] } });
-    const match = withPhone.find(c => lastTenDigits(c.phone) === digits);
-    if (match) return match;
-  }
-
-  if (isNamed) {
-    const sameName = await db.customers.find({ shopId, name: exactName(name) });
-    const withoutPhone = sameName.find(c => !c.phone);
-    if (digits && withoutPhone) {
-      withoutPhone.phone = digits;
-      return withoutPhone;
-    }
-    if (!digits && sameName.length > 0) return withoutPhone || sameName[0];
-  }
-
-  return new db.customers({
-    id: `CUST-${uuidv4().substring(0, 8)}`,
-    shopId,
-    name: isNamed ? name : `Customer ${digits.slice(-4)}`,
-    phone: digits
-  });
-}
-
-async function recordVisit(customer, amount) {
-  customer.totalSpent = (customer.totalSpent || 0) + amount;
-  customer.amountPaid = (customer.amountPaid || 0) + amount;
-  customer.totalTransactions = (customer.totalTransactions || 0) + 1;
-  customer.averageOrderValue = Math.round(customer.totalSpent / customer.totalTransactions);
-  if (customer.totalSpent >= 4500 || customer.totalTransactions >= 12) customer.customerType = 'High Value';
-  else if (customer.totalTransactions <= 2) customer.customerType = 'New';
-  else customer.customerType = 'Regular';
-  customer.status = 'Active';
-  customer.lastVisit = new Date();
-  await customer.save();
+function accountReceipt(shop, sale) {
+  return {
+    synced: true, shopName: shop.name, customerName: sale.customerName || null,
+    invoiceNumber: invoiceNumber(sale), customerId: sale.customerId
+  };
 }
 
 // lines: [{ product, qty }]
-async function syncPosSale({ shop, lines, amount, paymentMode, customerName, customerPhone }) {
-  if (lines.length === 0) return { synced: false, reason: 'No items billed' };
+async function syncPosSale({ shop, lines, amount, paymentMode, buyer, requestId, receipt }) {
+  if (!lines.length) return { synced: false, reason: 'No items billed' };
+  return billingTransaction(async session => {
+    const existing = await db.sales.findOne({ shopId: shop.id, requestId }).session(session);
+    if (existing) return accountReceipt(shop, existing);
 
-  const items = [];
-  for (const { product, qty } of lines) {
-    const saved = await syncProduct(shop.id, product, qty);
-    items.push({
-      productId: saved.id,
-      name: saved.name,
-      qty,
-      price: Number(product.selling_price),
-      costPrice: Number(product.cost_price),
-      category: product.category
+    const customer = await resolveBuyer(shop.id, buyer, session);
+    const items = [];
+    for (const { product, qty } of lines) {
+      const saved = await syncProduct(shop.id, product, qty, session);
+      items.push({
+        productId: saved.id, name: saved.name, qty, unit: saved.unit,
+        price: Number(product.selling_price), costPrice: Number(product.cost_price), category: product.category
+      });
+    }
+
+    const mode = String(paymentMode).toLowerCase();
+    const id = uuidv4();
+    const sale = new db.sales({
+      id, requestId, shopId: shop.id, amount, counterReceipt: receipt,
+      invoiceNumber: 'INV-' + id.toUpperCase(), isDemo: isSampleCustomer(customer),
+      method: ['upi', 'card', 'udhaar'].includes(mode) ? mode : 'cash',
+      items, customerId: customer?.id, customerName: customer?.name
     });
-  }
-
-  const customer = await findOrCreateCustomer(
-    shop.id,
-    String(customerName || '').trim(),
-    customerPhone
-  );
-  if (customer) await recordVisit(customer, amount);
-
-  const mode = String(paymentMode || '').toLowerCase();
-  await db.sales.create({
-    id: `POS-${uuidv4()}`,
-    shopId: shop.id,
-    amount,
-    method: ['upi', 'card'].includes(mode) ? mode : 'cash',
-    items,
-    customerId: customer ? customer.id : undefined,
-    customerName: customer ? customer.name : 'Walk-in Customer'
+    await sale.save({ session });
+    await persistPurchase(customer, sale, session);
+    return accountReceipt(shop, sale);
   });
-
-  return { synced: true, shopName: shop.name, customerName: customer ? customer.name : null };
 }
 
-module.exports = { findPosShop, syncPosSale };
+module.exports = { findPosShop, syncPosSale, accountReceipt };

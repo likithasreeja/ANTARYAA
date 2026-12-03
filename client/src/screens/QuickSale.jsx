@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
-import { Check, X, Plus, Minus, User, ShoppingBag, ArrowLeft, Search, Printer, QrCode } from 'lucide-react';
+import { Check, Plus, Minus, ShoppingBag, ArrowLeft, Search, QrCode } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 import { generateInvoice, downloadInvoice } from '../utils/generateInvoice';
@@ -8,7 +8,7 @@ import { trackEvent } from '../utils/analytics';
 import PaymentQRModal from '../components/PaymentQRModal';
 
 export default function QuickSale() {
-  const { shop, showToast, refreshAll } = useStore();
+  const { shop, showToast, notifySale, refreshAll } = useStore();
   const navigate = useNavigate();
   const [products, setProducts] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -25,11 +25,16 @@ export default function QuickSale() {
   const [showQRModal, setShowQRModal] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
-  const [buyerName, setBuyerName] = useState('');
+  const [buyerMode, setBuyerMode] = useState('walk-in');
+  const [customerId, setCustomerId] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerCity, setCustomerCity] = useState('');
+  const [retrySale, setRetrySale] = useState(null);
+  const submitting = useRef(false);
 
   useEffect(() => {
     api.getProducts().then(setProducts).catch(console.error);
-    api.getCustomers().then(setCustomers).catch(console.error);
+    api.getCustomers().then(setCustomers).catch(() => showToast('Could not load the customer list', 'error'));
   }, []);
 
   const addManualItem = (product) => {
@@ -65,44 +70,64 @@ export default function QuickSale() {
     if (updated.length === 0) setShowResult(false);
   };
 
-  const total = saleItems.reduce((sum, i) => sum + i.itemTotal, 0);
+  const total = Math.round((saleItems.reduce((sum, i) => sum + i.itemTotal, 0) + Number.EPSILON) * 100) / 100;
+  const selectedCustomer = customers.find(customer => customer.id === customerId);
+  const buyer = buyerMode === 'existing' ? { customerId }
+    : buyerMode === 'new' ? { customerName: customerName.trim(), customerPhone: customerPhone.trim(), customerCity: customerCity.trim() }
+    : {};
+  const validBuyer = buyerMode === 'walk-in' || (buyerMode === 'existing' && !!selectedCustomer)
+    || (buyerMode === 'new' && !!buyer.customerName && !/^walk[ -]?in( customer)?$/i.test(buyer.customerName)
+      && /^(?:(?:\+?91)|0)?\d{10}$/.test(buyer.customerPhone.replace(/[\s().-]/g, '')));
 
-  const completeSale = async (paymentType, udhaarName, paymentId) => {
+  const clearBuyer = () => {
+    setBuyerMode('walk-in');
+    setCustomerId('');
+    setCustomerName('');
+    setCustomerPhone('');
+    setCustomerCity('');
+    setCustomerSearch('');
+    setShowCredit(false);
+  };
+
+  const submitSale = async payload => {
+    if (submitting.current) return;
+    submitting.current = true;
     setLoading(true);
     try {
-      const finalCustomer = paymentType.toLowerCase() === 'udhaar' ? udhaarName : (buyerName || 'Walk-in Customer');
-      const recorded = await api.recordSale({
-        items: saleItems, 
-        totalAmount: total, 
-        paymentType: paymentType.toLowerCase(),
-        customerName: finalCustomer,
-        paymentId,
-      });
-      
-      trackEvent('sale_created', {
-        sale_id: recorded.id,
-        amount: total,
-        payment_method: paymentType.toLowerCase(),
-        item_count: saleItems.length
-      });
-
-      if (refreshAll) await refreshAll();
-      api.getProducts().then(setProducts).catch(console.error);
-
+      const recorded = await api.recordSale(payload);
+      setRetrySale(null);
       setLastCompletedSale({
         shop,
-        items: saleItems.map(i => ({ name: i.productName, qty: i.quantity, price: i.price, unit: i.unit })),
-        total,
-        method: paymentType.toUpperCase(),
-        customerName: finalCustomer,
-        invoiceNo: `INV-${String(recorded.id).slice(0, 8).toUpperCase()}`,
+        items: recorded.items,
+        total: recorded.total,
+        method: recorded.paymentType.toUpperCase(),
+        customerName: recorded.customerName || 'Walk-in Customer',
+        invoiceNo: recorded.invoiceNumber,
         date: recorded.createdAt
       });
-      setSuccess(paymentType);
+      setSuccess(recorded.paymentType.toUpperCase());
+      notifySale();
+      void refreshAll();
+      api.getProducts().then(setProducts).catch(console.error);
+      api.getCustomers().then(setCustomers).catch(console.error);
+      if (!recorded.duplicate) {
+        trackEvent('sale_created', {
+          sale_id: recorded.id, amount: recorded.total,
+          payment_method: recorded.paymentType, item_count: recorded.items.length
+        });
+      }
     } catch (err) {
+      setRetrySale(payload.paymentId || !err.status || err.status >= 500 ? payload : null);
       showToast(err.message || 'Sale failed', 'error');
+    } finally {
+      submitting.current = false;
+      setLoading(false);
     }
-    setLoading(false);
+  };
+
+  const completeSale = (paymentType, paymentId) => {
+    if (submitting.current) return;
+    void submitSale({ ...buyer, items: saleItems, paymentType, paymentId, requestId: crypto.randomUUID?.() || crypto.getRandomValues(new Uint32Array(4)).join('-') });
   };
 
   if (success) {
@@ -113,7 +138,7 @@ export default function QuickSale() {
             <Check size={48} color="#10b981" />
           </div>
           <h1 style={{ fontSize: '2rem', marginBottom: 8 }}>Sale Recorded!</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '1.2rem', marginBottom: 32 }}>₹{total.toLocaleString('en-IN')} via {success}</p>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '1.2rem', marginBottom: 32 }}>₹{lastCompletedSale.total.toLocaleString('en-IN')} via {success}</p>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <button
@@ -135,8 +160,7 @@ export default function QuickSale() {
             <button
               className="btn btn-secondary"
               onClick={() => {
-                setSuccess(false); setShowResult(false); setSaleItems([]); setShowCredit(false);
-                setCustomerName(''); setCustomerSearch(''); setBuyerName('');
+                setSuccess(false); setShowResult(false); setSaleItems([]); clearBuyer();
               }}
               style={{ padding: '14px', fontSize: '1rem' }}
             >
@@ -162,7 +186,7 @@ export default function QuickSale() {
       </div>
 
       {/* Product Selection */}
-      {(showManual || !showResult) && (
+      {(showManual || !showResult) && !loading && !retrySale && !showQRModal && (
         <div className="animate-in" style={{ position: 'relative' }}>
           <div style={{ display: 'flex', alignItems: 'center', background: 'rgba(255,255,255,0.05)', border: '1px solid var(--glass-border)', borderRadius: '1rem', padding: '0 16px', marginBottom: 16 }}>
              <Search size={20} color="var(--text-muted)" />
@@ -186,8 +210,9 @@ export default function QuickSale() {
       )}
 
       {/* Shopping Cart Result */}
-      {showResult && !showCredit && (
+      {showResult && (
         <div className="animate-in" style={{ position: 'relative' }}>
+          <fieldset disabled={loading || !!retrySale || showQRModal} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <div style={{ background: 'var(--bg-card)', border: '1px solid var(--glass-border)', borderRadius: '1.5rem', padding: 20, marginBottom: 20 }}>
             {/* Header */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: 16 }}>
@@ -226,14 +251,46 @@ export default function QuickSale() {
             </div>
           </div>
 
-          <div style={{ marginBottom: 16 }}>
-            <input type="text" className="input" placeholder="Customer Name (Optional)" value={buyerName} onChange={e => setBuyerName(e.target.value)} style={{ padding: '16px', borderRadius: '1rem' }} />
+          <div className="card" style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
+            <label htmlFor="sale-customer-mode">Bill for</label>
+            <select id="sale-customer-mode" className="input" value={buyerMode} onChange={e => {
+              setBuyerMode(e.target.value);
+              setShowCredit(false);
+            }}>
+              <option value="walk-in">Walk-in customer</option>
+              <option value="existing">Existing customer</option>
+              <option value="new">Enter customer details</option>
+            </select>
+            {buyerMode === 'existing' && <>
+              <input className="input" aria-label="Find customer" placeholder="Search by name or mobile number"
+                value={customerSearch} onChange={e => { setCustomerSearch(e.target.value); setCustomerId(''); }} />
+              <select className="input" aria-label="Select customer" value={customerId} onChange={e => setCustomerId(e.target.value)}>
+                <option value="">Select a customer</option>
+                {customers.filter(customer => {
+                  const search = customerSearch.trim().toLowerCase();
+                  const digits = search.replace(/\D/g, '').slice(-10);
+                  return customer.name.toLowerCase().includes(search)
+                    || (digits && customer.phone?.replace(/\D/g, '').includes(digits));
+                }).map(customer => (
+                  <option key={customer.id} value={customer.id}>{customer.name}{customer.phone ? ' ? ' + customer.phone : ''}</option>
+                ))}
+              </select>
+            </>}
+            {buyerMode === 'new' && <>
+              <input className="input" value={customerName} onChange={e => setCustomerName(e.target.value)}
+                placeholder="Customer name" aria-label="Customer name" required />
+              <input className="input" type="tel" value={customerPhone} onChange={e => setCustomerPhone(e.target.value)}
+                placeholder="10-digit mobile number" aria-label="Mobile number" autoComplete="off" required />
+              <input className="input" value={customerCity} onChange={e => setCustomerCity(e.target.value)}
+                placeholder="City or area (optional)" aria-label="City or area" />
+              <small style={{ color: 'var(--text-secondary)' }}>An existing mobile number links the bill to that customer.</small>
+            </>}
           </div>
 
           {/* Checkout Buttons */}
           <button
             onClick={() => setShowQRModal(true)}
-            disabled={loading}
+            disabled={!validBuyer || total <= 0}
             style={{
               width: '100%',
               background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
@@ -255,59 +312,48 @@ export default function QuickSale() {
           </button>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
-             <button onClick={() => completeSale('Cash')} disabled={loading} style={{ background: '#10b981', color: 'white', border: 'none', padding: 18, borderRadius: '1rem', fontWeight: 800, fontSize: '1.05rem' }}>Paid Cash</button>
-             <button onClick={() => completeSale('UPI')} disabled={loading} style={{ background: '#3b82f6', color: 'white', border: 'none', padding: 18, borderRadius: '1rem', fontWeight: 800, fontSize: '1.05rem' }}>Paid UPI</button>
+             <button onClick={() => completeSale('cash')} disabled={!validBuyer} style={{ background: '#10b981', color: 'white', border: 'none', padding: 18, borderRadius: '1rem', fontWeight: 800, fontSize: '1.05rem' }}>Paid Cash</button>
+             <button onClick={() => completeSale('upi')} disabled={!validBuyer} style={{ background: '#3b82f6', color: 'white', border: 'none', padding: 18, borderRadius: '1rem', fontWeight: 800, fontSize: '1.05rem' }}>Paid UPI</button>
           </div>
-          <button onClick={() => setShowCredit(true)} style={{ width: '100%', background: 'rgba(245,158,11,0.15)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.3)', padding: 16, borderRadius: '1rem', fontWeight: 800, fontSize: '1.05rem' }}>Customer Credit (Udhaar)</button>
-          <button className="btn btn-ghost btn-full" onClick={() => { setShowResult(false); setSaleItems([]); }} style={{ marginTop: 16 }}>Discard Order</button>
-
-          {/* Payment QR Modal */}
+          <button
+            onClick={() => {
+              if (buyerMode === 'walk-in') {
+                setBuyerMode('existing');
+                showToast('Select or enter a customer for Udhaar', 'warning');
+              } else if (validBuyer) setShowCredit(true);
+            }}
+            disabled={buyerMode !== 'walk-in' && !validBuyer}
+            style={{ width: '100%', background: 'rgba(245,158,11,0.15)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.3)', padding: 16, borderRadius: '1rem', fontWeight: 800, fontSize: '1.05rem' }}
+          >Customer Credit (Udhaar)</button>
+          {showCredit && validBuyer && buyerMode !== 'walk-in' && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+              <button className="btn btn-primary" onClick={() => completeSale('udhaar')}>
+                Confirm ₹{total.toLocaleString('en-IN')} Credit
+              </button>
+              <button className="btn btn-ghost" onClick={() => setShowCredit(false)}>Cancel</button>
+            </div>
+          )}
+          <button className="btn btn-ghost btn-full" onClick={() => { setShowResult(false); setSaleItems([]); clearBuyer(); }} style={{ marginTop: 16 }}>Discard Order</button>
+          </fieldset>
+          {retrySale && (
+            <button className="btn btn-primary btn-full" disabled={loading} onClick={() => submitSale(retrySale)}>
+              {loading ? 'Saving bill…' : 'Retry saving this bill'}
+            </button>
+          )}
           <PaymentQRModal
             isOpen={showQRModal}
             onClose={() => setShowQRModal(false)}
-            customer={{ name: buyerName }}
+            customerId={buyerMode === 'existing' ? selectedCustomer?.id : undefined}
+            customerName={buyerMode === 'existing' ? selectedCustomer?.name : buyer.customerName}
+            customerPhone={buyerMode === 'existing' ? selectedCustomer?.phone : buyer.customerPhone}
             initialAmount={total}
             purpose="checkout"
             onSuccess={(payment) => {
+              if (!payment?.id || !['Paid', 'Successful'].includes(payment.status)) return;
               setShowQRModal(false);
-              completeSale('UPI', buyerName, payment?.id);
+              completeSale('upi', payment.id);
             }}
           />
-        </div>
-      )}
-
-      {/* Credit Modal Overlay */}
-      {showCredit && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(4px)', zIndex: 100, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
-          <div className="animate-in" style={{ background: '#0f172a', width: '100%', maxWidth: 400, borderRadius: '24px 24px 0 0', padding: 24, paddingBottom: 40, borderTop: '1px solid rgba(255,255,255,0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-              <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: '#f59e0b', margin: 0 }}>Create Credit</h3>
-              <button onClick={() => setShowCredit(false)} style={{ background: 'var(--glass)', border: 'none', color: 'var(--text-muted)', width: 32, height: 32, borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <X size={16} />
-              </button>
-            </div>
-
-            <div style={{ marginBottom: 24 }}>
-              <input className="input" placeholder="Search or Enter Customer Name" autoFocus value={customerSearch} onChange={e => { setCustomerSearch(e.target.value); setCustomerName(e.target.value); }} style={{ padding: '16px', fontSize: '1.05rem' }} />
-              
-              {customerSearch && (
-                <div style={{ marginTop: 12, maxHeight: 150, overflowY: 'auto', background: 'var(--glass)', borderRadius: '1rem', padding: 8 }}>
-                  {customers.filter(c => c.name.toLowerCase().includes(customerSearch.toLowerCase())).map(c => (
-                    <div key={c.id} onClick={() => { setCustomerName(c.name); setCustomerSearch(c.name); }} style={{ padding: '12px 16px', borderBottom: '1px solid rgba(255,255,255,0.05)', cursor: 'pointer', fontWeight: 600 }}>
-                      {c.name}
-                    </div>
-                  ))}
-                  {customers.filter(c => c.name.toLowerCase().includes(customerSearch.toLowerCase())).length === 0 && (
-                     <div style={{ padding: '12px 16px', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>New customer "{customerSearch}" will be created</div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <button className="btn btn-primary" onClick={() => completeSale('Credit', customerName)} disabled={!customerName || loading} style={{ width: '100%', padding: '18px', fontSize: '1.1rem', fontWeight: 800, borderRadius: '1rem', background: '#f59e0b', color: '#000' }}>
-              Confirm ₹{total.toLocaleString('en-IN')} Credit
-            </button>
-          </div>
         </div>
       )}
     </div>

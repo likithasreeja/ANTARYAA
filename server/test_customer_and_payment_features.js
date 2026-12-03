@@ -7,18 +7,19 @@
 const axios = require('axios');
 const crypto = require('crypto');
 const http = require('http');
-const { app, connectDB } = require('./index');
+process.env.RAZORPAY_WEBHOOK_SECRET ||= 'antarya_webhook_secret_sandbox';
+const { app, connectDB, disconnectDB } = require('./index');
 
-const TEST_PORT = 5099;
-const BASE_URL = `http://localhost:${TEST_PORT}/api`;
+let BASE_URL;
 
 let server;
 
 async function startTestServer() {
   await connectDB();
   return new Promise((resolve) => {
-    server = app.listen(TEST_PORT, () => {
-      console.log(`Test server running on port ${TEST_PORT}`);
+    server = app.listen(0, '127.0.0.1', () => {
+      BASE_URL = 'http://127.0.0.1:' + server.address().port + '/api';
+      console.log('Test server started.');
       resolve();
     });
   });
@@ -42,7 +43,7 @@ async function runTests() {
     // STEP 1: Register or Login Test Merchant Shop
     console.log('--- STEP 1: Authenticate Merchant Shop ---');
     const testPhone = '9988776655';
-    const testPassword = 'Pass@123';
+    const testPassword = 'Antarya-Test-123!';
     let token = null;
 
     try {
@@ -117,7 +118,7 @@ async function runTests() {
     if (!pageRes.data.customers || pageRes.data.customers.length !== 15 || pageRes.data.totalPages < 3) {
       throw new Error('Customer pagination failed');
     }
-    console.log(`✅ Customer Pagination working: Page 1 returned ${pageRes.data.customers.length} items of ${pageRes.data.totalCount} total (${pageRes.data.totalPages} pages).`);
+    console.log(`✅ Customer Pagination working: Page 1 returned ${pageRes.data.customers.length} items of ${pageRes.data.total} total (${pageRes.data.totalPages} pages).`);
 
     // Test Customer Edit
     const customerToEdit = addedCustomers[0];
@@ -365,6 +366,7 @@ async function runTests() {
     process.exitCode = 1;
   } finally {
     await stopTestServer();
+    await disconnectDB();
   }
 }
 

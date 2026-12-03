@@ -31,6 +31,10 @@ If Atlas is on **Connect to Cluster0 → Choose a connection method**:
 
 Do not paste the URI into chat. After it is in `server/.env`, run `npm run test:mongo` from `server/`.
 
+Billing uses MongoDB transactions for invoices, inventory, and customer credit. Atlas supports these transactions. A self-hosted MongoDB connection must point to a replica set or sharded cluster with transaction support. The local development fallback starts a single-node replica set.
+
+From the project root, run `npm --prefix server run test:billing-crm` to verify checkout and CRM against a temporary MongoDB replica set.
+
 ## 2. Render backend
 
 The GitHub repo `likithasreeja/ANTARYAA` already *is* the app root. It contains `client/` and `server/` at the top level. Do **not** set Root Directory to `antarya1-main`, `ANTARYA`, or any Downloads ZIP path — those folders are not in GitHub.

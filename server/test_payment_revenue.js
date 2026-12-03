@@ -4,10 +4,9 @@
  */
 const crypto = require('crypto');
 const axios = require('axios');
-const mongoose = require('mongoose');
 
 process.env.RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || 'test_webhook_secret';
-const { app, connectDB } = require('./index');
+const { app, connectDB, disconnectDB } = require('./index');
 
 const TEST_PORT = 5098;
 const BASE_URL = `http://localhost:${TEST_PORT}/api`;
@@ -26,7 +25,7 @@ function check(condition, label) {
 async function registerShop(suffix) {
   const phone = `98${Date.now().toString().slice(-6)}${suffix}`;
   const { data } = await axios.post(`${BASE_URL}/auth/register`, {
-    name: `Revenue Test ${suffix}`, ownerName: 'Tester', city: 'Pune', phone, password: 'Pass@123'
+    name: `Revenue Test ${suffix}`, ownerName: 'Tester', city: 'Pune', phone, password: 'Antarya-Test-123!'
   });
   return { headers: { Authorization: `Bearer ${data.token}` } };
 }
@@ -80,7 +79,7 @@ async function run() {
 
   console.log('\n4. Khata repayment is not counted as new revenue; overpayment is');
   const credit = (await axios.post(`${BASE_URL}/sales`, {
-    items: [{ productName: 'Rice', quantity: 2, price: 150 }], paymentType: 'udhaar', customerName: 'Ramesh'
+    items: [{ productName: 'Rice', quantity: 2, price: 150 }], paymentType: 'udhaar', customerName: 'Ramesh', customerPhone: '9812345678'
   }, auth)).data;
   check(credit.total === 300, 'credit sale of ₹300 recorded');
   const ramesh = (await axios.get(`${BASE_URL}/customers`, auth)).data;
@@ -137,6 +136,6 @@ run()
   })
   .finally(async () => {
     if (server) await new Promise(resolve => server.close(resolve));
-    await mongoose.disconnect().catch(() => {});
+    await disconnectDB();
     process.exit(failures === 0 ? 0 : 1);
   });

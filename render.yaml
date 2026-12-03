@@ -3,8 +3,10 @@ services:
     name: antarya-api
     runtime: node
     plan: free
+    branch: main
+    autoDeployTrigger: commit
     rootDir: server
-    buildCommand: npm install
+    buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
@@ -17,7 +19,7 @@ services:
       - key: MONGODB_URI
         sync: false
       - key: FRONTEND_ORIGIN
-        value: https://antarya-one.vercel.app
+        value: https://antarya-store.vercel.app,https://antarya-one.vercel.app
       - key: GEMINI_API_KEY
         sync: false
       - key: FASTAPI_URL

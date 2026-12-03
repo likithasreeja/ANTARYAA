@@ -118,7 +118,7 @@ export default function PaymentQRModal({
         setVerificationNotes('');
         setPartialAmountInput(String(Math.round(numAmt / 2)));
 
-        createPaymentSession(numAmt, cName, cId, note);
+        createPaymentSession(numAmt, cName, cId, note, cPhone);
       }
 
       loadProviderStatus();
@@ -266,13 +266,14 @@ export default function PaymentQRModal({
     return '1000+';
   };
 
-  const createPaymentSession = async (amt, custName, custId, sessionNote) => {
+  const createPaymentSession = async (amt, custName, custId, sessionNote, phone = customerPhone) => {
     setIsCreatingPayment(true);
     setFeedbackMessage(null);
     try {
       const record = await api.createPayment({
         amount: amt,
         customerName: custName || 'Walk-in Customer',
+        customerPhone: phone,
         customerId: custId,
         paymentMethod: 'upi',
         saleId,
@@ -831,7 +832,7 @@ export default function PaymentQRModal({
             </div>
 
             {/* Quick Amount Editor (Only when creating a new pending payment) */}
-            {!isSuccess && !isCancelled && !payment && !propPaymentRecord && (
+            {purpose !== 'checkout' && !isSuccess && !isCancelled && !payment && !propPaymentRecord && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary, #94a3b8)', fontWeight: 700 }}>
                   Adjust:

@@ -55,7 +55,7 @@ export function invoiceHtml(inv) {
     .header { text-align: center; border-bottom: 2px solid #000; padding-bottom: 12px; margin-bottom: 14px; }
     .shop-name { font-size: 22px; font-weight: 900; margin: 0 0 4px; text-transform: uppercase; }
     .shop-info { font-size: 13px; color: #444; margin: 2px 0; }
-    .meta { font-size: 13px; margin-bottom: 14px; line-height: 1.5; }
+    .meta { overflow-wrap: anywhere; font-size: 13px; margin-bottom: 14px; line-height: 1.5; }
     table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
     th { text-align: left; font-size: 13px; border-bottom: 2px solid #000; padding-bottom: 6px; text-transform: uppercase; }
     td { padding: 8px 0; border-bottom: 1px dashed #ddd; font-size: 14px; }

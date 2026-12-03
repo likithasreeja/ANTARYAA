@@ -43,3 +43,13 @@ ml-service/data/train.csv
 
 # Local scratch
 test_scratch.js
+
+# Local credentials and deployment state
+.envrc
+*.pfx
+*.jks
+*service-account*.json
+*service_account*.json
+*firebase-adminsdk*.json
+.aws/
+.render/

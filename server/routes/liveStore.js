@@ -1,7 +1,10 @@
 const express = require('express');
 const { createClient } = require('@supabase/supabase-js');
 const { authMiddleware } = require('../authMiddleware');
-const { findPosShop, syncPosSale } = require('../services/posSync');
+const { findPosShop, syncPosSale, accountReceipt } = require('../services/posSync');
+const { BillingError, validateBuyer, resolveBuyer } = require('../services/customerBilling');
+const { db } = require('../db');
+const { v4: uuidv4 } = require('uuid');
 
 const router = express.Router();
 
@@ -408,6 +411,29 @@ router.post('/restock', async (req, res) => {
   }
 });
 
+const activeCounterBills = new Set();
+const pendingCounterSync = new Map();
+
+async function completeCounterReceipt(res, key, work) {
+  try {
+    const account = await syncPosSale(work);
+    pendingCounterSync.delete(key);
+    return res.json({ success: true, ...work.receipt, account });
+  } catch (error) {
+    console.error('Counter POS account sync failed:', error.message);
+    if (!pendingCounterSync.has(key)) {
+      pendingCounterSync.set(key, work);
+      setTimeout(() => {
+        if (pendingCounterSync.get(key) === work) pendingCounterSync.delete(key);
+      }, 60 * 60 * 1000).unref();
+    }
+    return res.status(503).json({
+      error: 'Counter stock was updated. Retry this bill to save it to Customers CRM.',
+      counterSaved: true
+    });
+  }
+}
+
 // POST /api/live/bill — COUNTER POS: Bill customer & deduct stock in real time
 router.post('/bill', (req, res, next) => {
   const { source = 'COUNTER_POS', simulated } = req.body || {};
@@ -416,13 +442,20 @@ router.post('/bill', (req, res, next) => {
   }
   next();
 }, async (req, res) => {
+  let activeRequest;
   try {
     const { counterId = 'Counter 1', cashierName = 'Counter Staff', customerName = 'Walk-in Customer', paymentMode = 'UPI', items = [], source = 'COUNTER_POS' } = req.body;
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'At least one item is required to create a bill' });
     }
+    if (items.some(item => !item?.productId || !Number.isFinite(Number(item.qty ?? 1)) || Number(item.qty ?? 1) <= 0)) {
+      throw new BillingError(400, 'Each bill item must have a product and a positive quantity');
+    }
 
+    let billCustomerName = String(customerName || '').trim() || 'Walk-in Customer';
     let ownerShop;
+    let buyer;
+    let requestId;
     if (source === 'COUNTER_POS' && !req.body.simulated) {
       ownerShop = await findPosShop(req.shopId);
       if (!ownerShop) {
@@ -430,6 +463,29 @@ router.post('/bill', (req, res, next) => {
           error: req.shopId ? 'The owner account no longer exists' : 'Sign in to the Owner Portal before billing'
         });
       }
+      if (req.body.customerId && !req.shopId) {
+        throw new BillingError(401, 'Sign in to select an existing customer');
+      }
+      buyer = validateBuyer({ ...req.body, customerName });
+      if (String(paymentMode).toLowerCase() === 'udhaar' && !buyer.id && !buyer.phone) {
+        throw new BillingError(400, 'Select or enter a customer for an Udhaar bill');
+      }
+      const key = req.body.requestId;
+      if (key !== undefined && (typeof key !== 'string' || !/^[a-z0-9-]{1,100}$/i.test(key))) {
+        throw new BillingError(400, 'Invalid counter bill request ID');
+      }
+      requestId = 'pos:' + (key || uuidv4());
+      const activeKey = ownerShop.id + ':' + requestId;
+      if (activeCounterBills.has(activeKey)) throw new BillingError(409, 'This counter bill is being saved');
+      activeRequest = activeKey;
+      activeCounterBills.add(activeRequest);
+      const previous = await db.sales.findOne({ shopId: ownerShop.id, requestId }).lean();
+      if (previous?.counterReceipt) {
+        return res.json({ success: true, ...previous.counterReceipt, account: accountReceipt(ownerShop, previous) });
+      }
+      const pending = pendingCounterSync.get(activeKey);
+      if (pending) return await completeCounterReceipt(res, activeKey, pending);
+      if (buyer.id) billCustomerName = (await resolveBuyer(ownerShop.id, buyer, null)).name;
     }
 
     const useSupabase = await isSupabaseReady();
@@ -440,8 +496,7 @@ router.post('/bill', (req, res, next) => {
     const soldLines = [];
 
     for (const item of items) {
-      const qty = Number(item.qty || 1);
-      if (qty <= 0) continue;
+      const qty = Number(item.qty ?? 1);
 
       if (useSupabase) {
         const { data: prod } = await supabase.from('antarya_products').select('*').eq('id', item.productId).single();
@@ -458,7 +513,7 @@ router.post('/bill', (req, res, next) => {
           new_qty: newQty,
           source,
           counter_id: counterId,
-          note: `Billed to ${customerName}`,
+          note: `Billed to ${billCustomerName}`,
         });
         if (newQty <= Number(prod.min_stock)) lowStockTriggered.push({ name: prod.name, quantity: newQty, min_stock: prod.min_stock });
         const lineTotal = Number(prod.selling_price) * qty;
@@ -483,7 +538,7 @@ router.post('/bill', (req, res, next) => {
           new_qty: prod.quantity,
           source,
           counter_id: counterId,
-          note: `Billed to ${customerName}`,
+          note: `Billed to ${billCustomerName}`,
           created_at: new Date().toISOString(),
         });
         if (prod.quantity <= prod.min_stock) lowStockTriggered.push({ name: prod.name, quantity: prod.quantity, min_stock: prod.min_stock });
@@ -496,10 +551,12 @@ router.post('/bill', (req, res, next) => {
       }
     }
 
+    if (!billedItems.length) throw new BillingError(400, 'No valid items to bill');
+
     const saleRecord = {
       counter_id: counterId,
       cashier_name: cashierName,
-      customer_name: customerName,
+      customer_name: billCustomerName,
       payment_mode: paymentMode,
       total_amount: totalAmount,
       total_profit: totalProfit,
@@ -507,23 +564,15 @@ router.post('/bill', (req, res, next) => {
       created_at: new Date().toISOString(),
     };
 
-    // Real counter bills (not simulated ones) also go to the owner's account.
-    // A failure here must not fail a bill that has already deducted stock.
-    const syncToAccount = async () => {
-      if (!ownerShop) return undefined;
-      try {
-        return await syncPosSale({
-          shop: ownerShop,
-          lines: soldLines,
-          amount: totalAmount,
-          paymentMode,
-          customerName,
-          customerPhone: req.body.customerPhone,
-        });
-      } catch (syncError) {
-        console.error('Counter POS account sync failed:', syncError.message);
-        return { synced: false, reason: 'Could not save the bill to Customers CRM' };
-      }
+    const finishBill = (sale, storageMode) => {
+      const receipt = { storageMode, sale, lowStockTriggered };
+      if (!ownerShop) return res.json({ success: true, ...receipt });
+      // Supabase and MongoDB commit separately. Keep the original receipt available
+      // for a repeated request if the MongoDB transaction fails after the counter write.
+      return completeCounterReceipt(res, activeRequest, {
+        shop: ownerShop, lines: soldLines, amount: totalAmount,
+        paymentMode, buyer, requestId, receipt
+      });
     };
 
     if (useSupabase) {
@@ -534,8 +583,7 @@ router.post('/bill', (req, res, next) => {
         event_name: 'counter_bill_created',
         payload: { counter_id: counterId, amount: totalAmount, items_count: billedItems.length },
       });
-      const account = await syncToAccount();
-      return res.json({ success: true, storageMode: 'supabase', sale: insertedSale, lowStockTriggered, account });
+      return await finishBill(insertedSale, 'supabase');
     }
 
     const localSale = { id: localStore.nextSaleId++, ...saleRecord };
@@ -548,10 +596,11 @@ router.post('/bill', (req, res, next) => {
       created_at: new Date().toISOString(),
     });
 
-    const account = await syncToAccount();
-    res.json({ success: true, storageMode: 'local_live', sale: localSale, lowStockTriggered, account });
+    return await finishBill(localSale, 'local_live');
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err instanceof BillingError ? err.status : 500).json({ error: err.message });
+  } finally {
+    if (activeRequest) activeCounterBills.delete(activeRequest);
   }
 });
 
