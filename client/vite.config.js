@@ -7,6 +7,8 @@ export default defineConfig(({ command, mode }) => {
     const configured = loadEnv(mode, process.cwd());
     // Vercel's saved Secret names can't be renamed. Map only the browser project keys.
     const projectKeys = {
+      VITE_GA_MEASUREMENT_ID: /^G-[A-Z0-9]+$/.test(process.env.GA_MEASUREMENT_ID?.trim() || '')
+        ? process.env.GA_MEASUREMENT_ID.trim() : undefined,
       VITE_MIXPANEL_TOKEN: process.env.MIXPANELTOKEN,
       VITE_AMPLITUDE_API_KEY: process.env.AMPLITUDE_API_KEY,
       VITE_POSTHOG_KEY: process.env.POSTHOG_KEY?.startsWith('phc_') ? process.env.POSTHOG_KEY : undefined
