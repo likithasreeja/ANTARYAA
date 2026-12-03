@@ -18,7 +18,7 @@ const navLinks = [
   { path: '/sale', icon: ShoppingCart, label: 'Billing (POS)', badge: 'Fast' },
   { path: '/money', icon: Wallet, label: 'Money & Cashbook', badge: null },
   { path: '/learning-engine', icon: Brain, label: 'Store Intelligence (AI)', badge: 'AI' },
-  { path: '/analytics-setup', icon: Activity, label: 'Google Analytics 4', badge: 'GA4' },
+  { path: '/analytics-setup', icon: Activity, label: 'Analytics Setup', badge: null },
   { path: '/subscription', icon: CreditCard, label: 'Subscription & Billing', badge: 'UPI' },
   { path: '/ask', icon: MessageSquare, label: 'Ask AI Assistant', badge: null },
 ];

@@ -1,3 +1,5 @@
+import { trackInventoryLevels, trackProductEvent } from '../utils/productAnalytics';
+import { useProductSearch } from '../utils/useProductSearch';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -40,6 +42,7 @@ export default function MyStock() {
       const res = await fetch(`${API_BASE}/live/overview`);
       const json = await res.json();
       setProducts(json.products || []);
+      trackInventoryLevels(json.products, 'catalog');
     } catch (err) {
       console.error(err);
     } finally {
@@ -56,6 +59,8 @@ export default function MyStock() {
   useEffect(() => {
     if (highlightId && products.length > 0) {
       const el = document.getElementById(`stock-row-${highlightId}`);
+      const product = products.find(p => String(p.id) === String(highlightId));
+      if (product) trackProductEvent('Product Viewed', { product_id: String(product.id), product_category: product.category, surface: 'catalog' }, 'stock-view-' + highlightId);
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [highlightId, products.length]);
@@ -73,6 +78,7 @@ export default function MyStock() {
         body: JSON.stringify({ productId, addQuantity: qty, note: 'Owner Inventory Stock-In' }),
       });
       if (!res.ok) throw new Error('Restock failed');
+      trackProductEvent('Inventory Updated', { product_id: String(productId), quantity: qty, surface: 'catalog' });
       showToast(`Added +${qty} units to ${name}`, 'success');
       setRestockInputs((prev) => ({ ...prev, [productId]: '' }));
       loadInventory();
@@ -241,6 +247,8 @@ export default function MyStock() {
       showToast('Failed to add new item', 'error');
     }
   };
+
+  useProductSearch(search, products, 'catalog');
 
   const filtered = products.filter((p) => {
     const matchesSearch = p.name.toLowerCase().includes(search.toLowerCase()) || p.sku.toLowerCase().includes(search.toLowerCase()) || p.category.toLowerCase().includes(search.toLowerCase());

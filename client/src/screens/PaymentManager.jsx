@@ -10,6 +10,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeCanvas } from 'qrcode.react';
 import api from '../api';
 import { trackEvent } from '../utils/analytics';
+import { trackProductEvent } from '../utils/productAnalytics';
 import PaymentQRModal from '../components/PaymentQRModal';
 import { generateInvoice, downloadInvoice } from '../utils/generateInvoice';
 import { useStore } from '../context/StoreContext';
@@ -127,12 +128,14 @@ export default function PaymentManager() {
 
   const handlePrintReceipt = (payment) => {
     generateInvoice(receiptDataFor(payment));
+    trackProductEvent('Invoice Viewed', { invoice_id: payment.saleId, payment_id: payment.id, surface: 'payments' });
     trackEvent('invoice_created', { payment_method: 'upi', item_count: 1 });
   };
 
   const handleDownloadReceipt = async (payment) => {
     try {
       await downloadInvoice(receiptDataFor(payment));
+      trackProductEvent('Invoice Viewed', { invoice_id: payment.saleId, payment_id: payment.id, surface: 'payments' });
       trackEvent('invoice_created', { payment_method: 'upi', item_count: 1 });
     } catch (err) {
       showToast(err.message || 'Could not create the bill PDF', 'error');

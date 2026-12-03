@@ -16,7 +16,7 @@ const moreItems = [
   { path: '/customers', emoji: '👥', label: 'Customers CRM' },
   { path: '/decision-center', emoji: '⚡', label: "AI Reorders & Pricing" },
   { path: '/learning-engine', emoji: '🧠', label: 'Store Intelligence (CatBoost)' },
-  { path: '/analytics-setup', emoji: '📈', label: 'Google Analytics 4' },
+  { path: '/analytics-setup', emoji: '📈', label: 'Analytics Setup' },
   { path: '/inventory-planner', emoji: '📑', label: 'Excel Inventory Planner (CatBoost)' },
   { path: '/payments', emoji: '📱', label: 'UPI QR & Payments' },
   { path: '/subscription', emoji: '💳', label: 'Subscription & Monthly Payments' },

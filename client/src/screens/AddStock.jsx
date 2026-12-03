@@ -4,6 +4,8 @@ import { useStore } from '../context/StoreContext';
 import { Camera, PenLine, Check, Plus, ArrowLeft, Package, Search, X, ChevronRight } from 'lucide-react';
 import api from '../api';
 import { trackEvent } from '../utils/analytics';
+import { useProductSearch } from '../utils/useProductSearch';
+import { trackProductEvent } from '../utils/productAnalytics';
 
 export default function AddStock() {
   const { showToast } = useStore();
@@ -20,6 +22,7 @@ export default function AddStock() {
   const [addQty, setAddQty] = useState('');
   const [addCost, setAddCost] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  useProductSearch(searchTerm, products, 'stock');
 
   // New product state
   const [showNewProduct, setShowNewProduct] = useState(false);
@@ -205,7 +208,7 @@ export default function AddStock() {
               <h3 style={{ fontSize: '0.9rem', color: '#fbbf24', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 16 }}>⚠️ Restock Recommended</h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {products.filter(p => p.quantity <= p.minStock).slice(0, 3).map(p => (
-                  <div key={p.id} onClick={() => { setMode('manual'); setSelectedProduct(p); }} style={{ background: 'var(--glass)', border: '1px solid rgba(251,191,36,0.2)', borderRadius: '1rem', padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
+                  <div key={p.id} onClick={() => { setMode('manual'); trackProductEvent('Product Viewed', { product_id: p.id, product_category: p.category, surface: 'stock' }); setSelectedProduct(p); }} style={{ background: 'var(--glass)', border: '1px solid rgba(251,191,36,0.2)', borderRadius: '1rem', padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                        <div style={{ width: 40, height: 40, borderRadius: '8px', background: 'rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.2rem', fontWeight: 700 }}>{p.name[0]}</div>
                        <div>

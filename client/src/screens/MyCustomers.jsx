@@ -11,6 +11,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 import { trackEvent } from '../utils/analytics';
+import { trackProductEvent } from '../utils/productAnalytics';
 import { SkeletonList } from '../components/Skeleton';
 import PaymentQRModal from '../components/PaymentQRModal';
 import { generateInvoice } from '../utils/generateInvoice';
@@ -201,7 +202,8 @@ export default function MyCustomers() {
       setCustomerDetails(details);
       trackEvent('customer_viewed', { 
         customer_id: customerId, 
-        segment: details?.customer?.customerType || 'Regular' 
+        segment: details?.customer?.customerType || 'Regular',
+        purchase_count: details?.customer?.totalTransactions
       });
     } catch (err) {
       if (request !== detailsRequest.current) return;
@@ -569,7 +571,10 @@ export default function MyCustomers() {
               key={tab.id}
               onClick={() => {
                 setActiveTab(tab.id);
-                if (tab.id === 'analytics') trackEvent('customer_segment_viewed', { view: 'analytics_charts' });
+                if (tab.id === 'analytics' && activeTab !== 'analytics') {
+                  trackEvent('customer_segment_viewed', { view: 'analytics_charts' });
+                  trackProductEvent('Customer Analytics Viewed', { surface: 'customers' });
+                }
               }}
               style={{
                 padding: '10px 18px', borderRadius: '12px', border: 'none',
@@ -1303,7 +1308,7 @@ export default function MyCustomers() {
                           ))}</tr></thead>
                           <tbody>{customerDetails.sales.map(sale => (
                             <tr key={sale.id}>
-                              <td><button className="btn btn-secondary btn-sm" onClick={() => setSelectedInvoiceId(sale.id)}>{sale.invoiceNumber}</button></td>
+                              <td><button className="btn btn-secondary btn-sm" onClick={() => { setSelectedInvoiceId(sale.id); if (!sale.isDemo) trackProductEvent('Invoice Viewed', { invoice_id: sale.id, surface: 'customers' }); }}>{sale.invoiceNumber}</button></td>
                               <td>{formatDate(sale.timestamp)}</td>
                               <td>{sale.items?.map(item => item.name).join(', ') || '—'}</td>
                               <td>{sale.items?.map(item => [item.qty ?? 1, item.unit].filter(Boolean).join(' ')).join(', ') || '—'}</td>

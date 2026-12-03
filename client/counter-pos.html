@@ -257,6 +257,12 @@
   <div id="toast" class="toast"></div>
 
   <script type="module">
+    let telemetry;
+    const loadTelemetry = () => {
+      if (!import.meta.env) return Promise.resolve(null);
+      return telemetry ??= import('./src/utils/productAnalytics.js').catch(() => null);
+    };
+
     const standalone = !import.meta.env;
     const API_BASE = (standalone
       ? 'http://localhost:5001/api'
@@ -584,6 +590,24 @@
         if (data.counterSaved) checkoutAttempt.syncRequired = true;
         if (!res.ok) throw new Error(data.error || 'Billing failed');
         const billNumber = data.account?.invoiceNumber || data.sale.id;
+        if (token && data.account?.synced && data.account.invoiceId) {
+          void loadTelemetry().then(async events => {
+            if (!events) return;
+            try {
+              const response = await fetch(API_BASE.replace(/\/live$/, '') + '/auth/me', {
+                headers: { Authorization: 'Bearer ' + token }
+              });
+              if (!response.ok) return;
+              events.setProductAnalyticsUser(await response.json());
+              events.trackSavedBill({
+                id: data.account.invoiceId, createdAt: data.sale.created_at, total: Number(data.sale.total_amount),
+                paymentType: String(data.sale.payment_mode).toLowerCase(),
+                customerId: data.account.customerId, analytics: data.account.analytics,
+                isDemo: data.account.isDemo
+              }, { surface: 'counter_pos' });
+            } catch { /* billing already succeeded */ }
+          });
+        }
         lastCompletedSale = { ...data.sale, invoiceNumber: billNumber, customer_name: data.account?.customerName || data.sale.customer_name };
         checkoutAttempt = null;
         const accountNote = !data.account ? ''

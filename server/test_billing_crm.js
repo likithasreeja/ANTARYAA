@@ -63,6 +63,8 @@ test('checkout commits linked invoices, stock and CRM data to MongoDB', async ()
     await request('/payments/' + payment.id + '/status', { token, method: 'PUT', body: { status: 'Paid' } });
     const first = await bill(firstCheckout);
     assert.equal(first.total, 500);
+    assert.equal(first.paymentId, payment.id);
+    assert.deepEqual(first.analytics, { customerCreated: true, purchaseCount: 1, segment: 'New' });
     assert.ok(first.invoiceNumber);
     assert.equal((await bill({ ...firstCheckout, requestId: randomUUID() }, 200)).id, first.id);
     const id = first.customerId;
@@ -73,6 +75,7 @@ test('checkout commits linked invoices, stock and CRM data to MongoDB', async ()
       customerName: 'Ravi Kumar', customerPhone: '09876543210'
     });
     assert.equal(second.customerId, id);
+    assert.deepEqual(second.analytics, { customerCreated: false, purchaseCount: 2, segment: 'New', previousSegment: 'New' });
     let details = await profile(id);
     assert.equal(details.customer.totalSpent, 1500);
     assert.equal(details.customer.averageOrderValue, 750);

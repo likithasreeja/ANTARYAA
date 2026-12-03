@@ -202,6 +202,13 @@ customerSchema.index({ shopId: 1, normalizedPhone: 1 }, {
   partialFilterExpression: { normalizedPhone: { $type: 'string' } }
 });
 
+const invoiceAnalyticsSchema = new mongoose.Schema({
+  customerCreated: Boolean,
+  purchaseCount: Number,
+  segment: String,
+  previousSegment: String
+}, { _id: false });
+
 const saleSchema = new mongoose.Schema({
   id: { type: String, required: true },
   shopId: { type: String, required: true },
@@ -220,6 +227,8 @@ const saleSchema = new mongoose.Schema({
   customerName: { type: String },
   requestId: { type: String },
   counterReceipt: { type: mongoose.Schema.Types.Mixed },
+  analytics: invoiceAnalyticsSchema,
+  paymentId: String,
   invoiceNumber: { type: String },
   timestamp: { type: Date, default: Date.now },
   isDemo: { type: Boolean, default: false }
@@ -297,6 +306,9 @@ const paymentSchema = new mongoose.Schema({
   amountPaid: { type: Number, default: 0 },
   balanceRemaining: { type: Number, default: 0 },
   creditApplied: { type: Number, default: 0 },
+  invoiceAmount: Number,
+  invoiceAnalytics: invoiceAnalyticsSchema,
+  isDemo: { type: Boolean, default: false },
   paymentMethod: { type: String, enum: ['upi', 'cash', 'card', 'bank_transfer'], default: 'upi' },
   status: { 
     type: String, 

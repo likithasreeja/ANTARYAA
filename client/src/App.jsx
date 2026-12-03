@@ -93,7 +93,7 @@ export default function App() {
   if (location.pathname === '/admin' || location.pathname.startsWith('/admin/')) {
     return (
       <ErrorBoundary>
-        <AdminDashboard />
+        <div data-analytics-private><AdminDashboard /></div>
       </ErrorBoundary>
     );
   }
@@ -108,7 +108,7 @@ export default function App() {
   }
 
   return (
-    <div className="app-container app-layout">
+    <div className="app-container app-layout" data-analytics-private={location.pathname !== '/' ? true : undefined}>
       {showNav && <Sidebar />}
 
       <div className="main-content-area">

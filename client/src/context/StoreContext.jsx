@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import api from '../api';
+import { trackProductEvent } from '../utils/productAnalytics';
 import { setAnalyticsUser, clearAnalyticsUser } from '../utils/analytics';
 
 const StoreContext = createContext(null);
@@ -90,6 +91,7 @@ export function StoreProvider({ children }) {
   };
 
   const logout = () => {
+    trackProductEvent('User Logged Out');
     clearAnalyticsUser();
     localStorage.removeItem('antarya_token');
     setToken(null);

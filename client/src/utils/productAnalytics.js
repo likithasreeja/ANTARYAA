@@ -1,0 +1,309 @@
+import { analyticsId, analyticsProperties, billingEvents, CHECKOUT_FLAG, EVENT_FIELDS } from './productAnalyticsEvents.js';
+import { isMixpanelTokenConfigured } from './mixpanelConfig.js';
+import { identifyMixpanelUser, initMixpanel, resetMixpanelUser, trackMixpanelEvent } from './mixpanel.js';
+
+const ENV = import.meta.env.VITE_VERCEL_ENV === 'preview' || import.meta.env.MODE !== 'production'
+  ? 'development' : 'production';
+const configValue = key => (import.meta.env[ENV === 'development' ? key + '_DEV' : key] || '').trim();
+const validKey = value => value && !/^(YOUR|REPLACE|EXAMPLE|INSERT)/i.test(value);
+export function getProductAnalyticsStatus() {
+  return {
+    Mixpanel: isMixpanelTokenConfigured(configValue('VITE_MIXPANEL_TOKEN')),
+    Amplitude: Boolean(validKey(configValue('VITE_AMPLITUDE_API_KEY'))),
+    PostHog: Boolean(validKey(configValue('VITE_POSTHOG_KEY')))
+  };
+}
+const storageKey = 'antarya-analytics-receipts-' + ENV;
+const recent = new Map();
+const lowStock = new Map();
+let shopId;
+let posthog;
+let posthogVariant;
+let posthogReadyShop;
+let posthogFlagsBound = false;
+let replayAllowed = false;
+let heatmapsAllowed = false;
+const publicLanding = () => window.location.pathname === '/' && !window.location.search && !window.location.hash && !shopId;
+
+function safeGuestId() {
+  const key = 'antarya-analytics-guest';
+  try {
+    const existing = sessionStorage.getItem(key);
+    if (analyticsId(existing)) return existing;
+  } catch { /* restricted browser */ }
+  const guest = 'guest-' + newEventId();
+  try { sessionStorage.setItem(key, guest); } catch { /* restricted browser */ }
+  return guest;
+}
+
+export function newEventId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  if (globalThis.crypto?.getRandomValues) return globalThis.crypto.getRandomValues(new Uint32Array(4)).join('-');
+  return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+}
+
+let guestId;
+const identity = () => shopId || (guestId ??= safeGuestId());
+
+function once(loader) {
+  let promise;
+  return () => promise ??= Promise.resolve().then(loader).catch(() => null);
+}
+
+const amp = once(async () => {
+  const key = configValue('VITE_AMPLITUDE_API_KEY');
+  if (!validKey(key)) return null;
+  const sdk = await import('@amplitude/analytics-browser');
+  const serverZone = configValue('VITE_AMPLITUDE_SERVER_ZONE').toUpperCase() === 'EU' ? 'EU' : 'US';
+  await sdk.init(key, {
+    serverZone, autocapture: false, fetchRemoteConfig: false, identityStorage: 'sessionStorage',
+    trackingOptions: { ipAddress: false, city: false, region: false, country: false, dma: false }
+  }).promise;
+  return sdk;
+});
+
+const readPostHog = once(async () => {
+  const key = configValue('VITE_POSTHOG_KEY');
+  if (!validKey(key)) return null;
+  const { default: sdk } = await import('posthog-js');
+  const allowedHosts = ['https://us.i.posthog.com', 'https://eu.i.posthog.com'];
+  const host = configValue('VITE_POSTHOG_HOST');
+  sdk.init(key, {
+    api_host: allowedHosts.includes(host) ? host : allowedHosts[0],
+    autocapture: false, capture_pageview: false, capture_pageleave: false,
+    save_referrer: false, save_campaign_params: false,
+    disable_surveys: true, capture_dead_clicks: false, capture_heatmaps: false, disable_session_recording: true,
+    disable_web_experiments: true, disable_compression: true, capture_performance: false, enable_recording_console_log: false, respect_dnt: true,
+    person_profiles: 'identified_only', persistence: 'sessionStorage',
+    session_recording: {
+      maskAllInputs: true, maskTextSelector: '*', blockSelector: '[data-analytics-private], form, iframe, video, canvas, svg',
+      recordHeaders: false, recordBody: false, recordCrossOriginIframes: false,
+      maskCapturedNetworkRequestFn: () => null
+    },
+    before_send(event) {
+      if (!event) return null;
+      if (event.event === '$snapshot') return replayAllowed && publicLanding() ? event : null;
+      const p = event.properties || {};
+      const core = Object.fromEntries(
+        ['distinct_id', '$device_id', '$session_id', '$anon_distinct_id', '$is_identified', '$process_person_profile', '$lib', '$lib_version', 'token']
+          .filter(key => p[key] !== undefined).map(key => [key, p[key]])
+      );
+      core.$geoip_disable = true;
+      if (event.event === '$$heatmap') {
+        const url = window.location.origin + '/';
+        const rows = p.$heatmap_data?.[url];
+        if (!heatmapsAllowed || !publicLanding() || !Array.isArray(rows)) return null;
+        return { ...event, properties: { ...core, $current_url: url, $heatmap_data: {
+          [url]: rows.filter(row => Number.isFinite(row.x) && Number.isFinite(row.y)
+            && ['click', 'mousemove', 'rageclick'].includes(row.type)).map(({ x, y, type, target_fixed }) => ({
+            x, y, type, target_fixed: Boolean(target_fixed)
+          }))
+        } } };
+      }
+      const capture = { event: event.event, uuid: event.uuid, timestamp: event.timestamp };
+      if (event.event === '$identify') return { ...capture, properties: core };
+      if (event.event === '$feature_flag_called' && p.$feature_flag === CHECKOUT_FLAG) {
+        return { ...capture, properties: { ...core, $feature_flag: CHECKOUT_FLAG, $feature_flag_response: p.$feature_flag_response } };
+      }
+      const nativePageView = event.event === '$pageview';
+      const safe = analyticsProperties(nativePageView ? 'Page Viewed' : event.event, p);
+      if (!safe) return null;
+      Object.assign(core, safe);
+      if (nativePageView) {
+        core.$current_url = window.location.origin + safe.route;
+        core.$pathname = safe.route;
+      }
+      if (analyticsId(p.user_id)) core.distinct_id = p.user_id;
+      if (analyticsId(p.shop_id)) core.$process_person_profile = true;
+      for (const key of ['event_id', 'event_timestamp', 'shop_id', 'user_id', 'device_type', 'environment', 'app_name']) {
+        if (p[key] !== undefined) core[key] = p[key];
+      }
+      if (safe.checkout_variant) core['$feature/' + CHECKOUT_FLAG] = safe.checkout_variant;
+      return { ...capture, properties: core };
+    }
+  });
+  posthog = sdk;
+  return sdk;
+});
+
+// Keep identity transitions and events ordered per provider. A blocked SDK does
+// not delay another provider or the checkout request.
+const tails = { mixpanel: Promise.resolve(), amplitude: Promise.resolve(), posthog: Promise.resolve() };
+function schedule(provider, send) {
+  tails[provider] = tails[provider].then(send).catch(() => {});
+}
+
+function remember(eventName, key) {
+  if (!key) return true;
+  const id = eventName + ':' + key;
+  if (recent.has(id)) return false;
+  try {
+    const receipts = JSON.parse(sessionStorage.getItem(storageKey) || '[]');
+    if (receipts.includes(id)) return false;
+    sessionStorage.setItem(storageKey, JSON.stringify([...receipts.slice(-399), id]));
+  } catch { /* browser storage unavailable */ }
+  recent.set(id, true);
+  if (recent.size > 500) recent.delete(recent.keys().next().value);
+  return true;
+}
+
+async function eventUuid(id) {
+  if (!globalThis.crypto?.subtle) return undefined;
+  const bytes = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(id)));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes.slice(0, 16), b => b.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+export function trackProductEvent(name, input, key, observedAt, eventShopId) {
+  if (typeof window === 'undefined' || !Object.hasOwn(EVENT_FIELDS, name)) return false;
+  const owner = analyticsId(eventShopId) || shopId;
+  if (!remember(name, key && (owner || 'guest') + ':' + key)) return false;
+  const safe = analyticsProperties(name, input);
+  const user = owner || identity();
+  const device = (guestId ??= safeGuestId());
+  const parsed = observedAt ? new Date(observedAt) : null;
+  const now = parsed && Number.isFinite(parsed.getTime()) ? parsed : new Date();
+  const id = key ? [name.toLowerCase().replaceAll(' ', '-'), owner || 'guest', key].join(':') : newEventId();
+  const uuid = eventUuid(id).catch(() => undefined);
+  const event = {
+    ...safe, event_id: id, event_timestamp: now.toISOString(), user_id: user,
+    ...(owner && { shop_id: owner }), environment: ENV, app_name: 'ANTARYA',
+    device_type: window.matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'desktop'
+  };
+  schedule('mixpanel', async () => {
+    if (initMixpanel()) trackMixpanelEvent(name, { ...event, $insert_id: await uuid, distinct_id: user, time: now.getTime() / 1000 });
+  });
+  schedule('amplitude', async () => {
+    const sdk = await amp();
+    sdk?.track(name, event, { user_id: event.shop_id, device_id: device, insert_id: id, time: now.getTime() });
+  });
+  schedule('posthog', async () => {
+    const sdk = await readPostHog();
+    if (!sdk) return;
+    sdk.capture(name, event, { timestamp: now, uuid: await uuid });
+    if (name === 'Page Viewed') sdk.capture('$pageview', event, { timestamp: now });
+  });
+  return true;
+}
+
+export function setProductAnalyticsUser(shop) {
+  const id = analyticsId(shop?.id);
+  if (!id || shopId === id) return;
+  shopId = id;
+  lowStock.clear();
+  posthogVariant = undefined;
+  posthogReadyShop = undefined;
+  schedule('mixpanel', () => { if (initMixpanel()) identifyMixpanelUser({ id }); });
+  schedule('amplitude', async () => { (await amp())?.setUserId(id); });
+  schedule('posthog', async () => {
+    const sdk = await readPostHog();
+    if (!sdk) return;
+    if (!posthogFlagsBound) {
+      posthogFlagsBound = true;
+      sdk.onFeatureFlags((_flags, variants, context) => {
+        if (context?.errorsLoading || sdk.get_distinct_id() !== shopId) return;
+        posthogReadyShop = shopId;
+        posthogVariant = variants?.[CHECKOUT_FLAG];
+      });
+    }
+    if (sdk.get_distinct_id() !== id) sdk.identify(id);
+    else sdk.reloadFeatureFlags();
+  });
+}
+
+export function resetProductAnalyticsUser() {
+  shopId = undefined;
+  lowStock.clear();
+  posthogReadyShop = undefined;
+  posthogVariant = undefined;
+  guestId = undefined;
+  try { sessionStorage.removeItem('antarya-analytics-guest'); } catch { /* restricted browser */ }
+  schedule('mixpanel', resetMixpanelUser);
+  schedule('amplitude', async () => { (await amp())?.reset(); });
+  schedule('posthog', async () => { (await readPostHog())?.reset(); });
+}
+
+export function updatePublicReplay(path) {
+  if (typeof window === 'undefined') return;
+  const allowed = path === '/' && publicLanding();
+  replayAllowed = allowed && configValue('VITE_POSTHOG_ENABLE_PUBLIC_REPLAY') === 'true';
+  heatmapsAllowed = allowed && configValue('VITE_POSTHOG_ENABLE_PUBLIC_HEATMAPS') === 'true';
+  if (posthog) {
+    try {
+      posthog.set_config({ capture_heatmaps: heatmapsAllowed });
+      if (!replayAllowed) posthog.stopSessionRecording();
+    } catch { /* capture filters still apply when the SDK cannot update */ }
+  }
+  if (!replayAllowed && !heatmapsAllowed) return;
+  schedule('posthog', async () => {
+    const sdk = await readPostHog();
+    if (!sdk || !publicLanding()) return;
+    sdk.set_config({ capture_heatmaps: heatmapsAllowed });
+    if (replayAllowed) sdk.startSessionRecording();
+  });
+}
+
+export function checkoutExperimentVariant() {
+  return shopId && posthogReadyShop === shopId && ['control', 'test'].includes(posthogVariant)
+    ? posthogVariant : undefined;
+}
+
+export function trackCheckoutExposure(checkoutId, variant) {
+  if (!variant || !shopId) return;
+  trackProductEvent('Experiment Exposed', {
+    checkout_id: checkoutId, checkout_variant: variant, experiment_key: CHECKOUT_FLAG
+  }, checkoutId);
+  schedule('posthog', async () => {
+    const sdk = await readPostHog();
+    sdk?.capture('$feature_flag_called', { $feature_flag: CHECKOUT_FLAG, $feature_flag_response: variant });
+  });
+}
+
+export function trackSavedBill(bill, context) {
+  for (const [name, props] of billingEvents(bill, context)) {
+    const key = name === 'Payment Completed' ? (props.payment_id || bill.id) : bill.id;
+    const billTime = Date.parse(bill.createdAt);
+    const observedAt = Number.isFinite(billTime) && name === 'Payment Completed'
+      ? billTime + 1 : bill.createdAt;
+    trackProductEvent(name, props, key, observedAt, bill.shopId);
+  }
+}
+
+export function trackPaymentOutcome(payment, checkout = {}) {
+  if (!analyticsId(payment?.id) || payment.isDemo) return;
+  const fields = {
+    payment_id: payment.id, invoice_id: payment.saleId,
+    payment_method: payment.paymentMethod, currency: 'INR',
+    amount: Number(payment.amountPaid), surface: 'payments', ...checkout
+  };
+  if (['Paid', 'Successful'].includes(payment.status)) {
+    // A checkout payment is emitted after the API links it to a saved sale.
+    if (payment.purpose === 'checkout' || checkout.checkout_id) return;
+    if (payment.saleId && payment.invoiceAmount > 0) {
+      trackSavedBill({ id: payment.saleId, paymentId: payment.id, total: payment.invoiceAmount, paymentType: payment.paymentMethod,
+        customerId: payment.customerId && payment.customerId !== 'walk-in' && !payment.customerId.startsWith('CUST-GUEST-') ? payment.customerId : undefined,
+        analytics: payment.invoiceAnalytics, createdAt: payment.verifiedAt }, { surface: 'payments' });
+    }
+    const paidAt = Date.parse(payment.verifiedAt);
+    trackProductEvent('Payment Completed', fields, payment.id, Number.isFinite(paidAt) ? paidAt + 1 : undefined);
+  }
+  if (payment.status === 'Failed') trackProductEvent('Payment Failed', fields, payment.id);
+}
+
+export function trackInventoryLevels(products, surface) {
+  if (!shopId || !Array.isArray(products)) return;
+  for (const product of products) {
+    const product_id = product.id != null ? analyticsId(String(product.id)) : undefined;
+    const threshold = product.minStock ?? product.min_stock;
+    if (!product_id || product.isDemo || !Number.isFinite(threshold) || !Number.isFinite(product.quantity)) continue;
+    const below = product.quantity <= threshold;
+    if (below && !lowStock.get(product_id)) {
+      trackProductEvent('Low Stock Detected', {
+        product_id, quantity: product.quantity, threshold, product_category: product.category, surface
+      });
+    }
+    lowStock.set(product_id, below);
+  }
+}

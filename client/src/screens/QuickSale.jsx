@@ -5,6 +5,8 @@ import { useNavigate } from 'react-router-dom';
 import api from '../api';
 import { generateInvoice, downloadInvoice } from '../utils/generateInvoice';
 import { trackEvent } from '../utils/analytics';
+import { checkoutExperimentVariant, newEventId, trackCheckoutExposure, trackProductEvent, trackSavedBill } from '../utils/productAnalytics';
+import { useProductSearch } from '../utils/useProductSearch';
 import PaymentQRModal from '../components/PaymentQRModal';
 
 export default function QuickSale() {
@@ -31,6 +33,28 @@ export default function QuickSale() {
   const [customerCity, setCustomerCity] = useState('');
   const [retrySale, setRetrySale] = useState(null);
   const submitting = useRef(false);
+  const checkoutAttempt = useRef(null);
+  const variant = checkoutAttempt.current?.checkout_variant;
+
+  const abandonCheckout = (exitType) => {
+    const attempt = checkoutAttempt.current;
+    if (!attempt) return;
+    checkoutAttempt.current = null;
+    trackProductEvent('Checkout Abandoned', {
+      ...attempt, duration_ms: Math.round(performance.now() - attempt.startedAt), exit_type: exitType
+    }, attempt.checkout_id);
+  };
+
+  useEffect(() => {
+    const abandonOnExit = () => { if (!submitting.current) abandonCheckout('navigation'); };
+    window.addEventListener('pagehide', abandonOnExit);
+    return () => {
+      window.removeEventListener('pagehide', abandonOnExit);
+      abandonOnExit();
+    };
+  }, []);
+
+  useProductSearch(manualSearch, products, 'quick_sale');
 
   useEffect(() => {
     api.getProducts().then(setProducts).catch(console.error);
@@ -42,7 +66,15 @@ export default function QuickSale() {
       const price = product.sellingPrice;
       const amountRange = price <= 100 ? '0-100' : price <= 500 ? '101-500' : price <= 1000 ? '501-1000' : '1000+';
       trackEvent('checkout_started', { item_count: 1, amount_range: amountRange });
+      const checkout_id = newEventId();
+      const checkout_variant = checkoutExperimentVariant();
+      checkoutAttempt.current = { checkout_id, checkout_variant, startedAt: performance.now() };
+      trackCheckoutExposure(checkout_id, checkout_variant);
+      trackProductEvent('Sale Started', { checkout_id, checkout_variant }, checkout_id);
     }
+    const productFields = { product_id: product.id, product_category: product.category, surface: 'quick_sale' };
+    trackProductEvent('Product Viewed', productFields);
+    trackProductEvent('Product Added To Cart', { ...productFields, checkout_id: checkoutAttempt.current?.checkout_id, quantity: 1 });
     const existing = saleItems.find(i => i.productId === product.id);
     if (existing) {
       setSaleItems(saleItems.map(i => i.productId === product.id ? { ...i, quantity: i.quantity + 1, itemTotal: (i.quantity + 1) * i.price } : i));
@@ -67,7 +99,10 @@ export default function QuickSale() {
   const removeItem = (productId) => {
     const updated = saleItems.filter(i => i.productId !== productId);
     setSaleItems(updated);
-    if (updated.length === 0) setShowResult(false);
+    if (updated.length === 0) {
+      abandonCheckout('empty_cart');
+      setShowResult(false);
+    }
   };
 
   const total = Math.round((saleItems.reduce((sum, i) => sum + i.itemTotal, 0) + Number.EPSILON) * 100) / 100;
@@ -95,9 +130,14 @@ export default function QuickSale() {
     setLoading(true);
     try {
       const recorded = await api.recordSale(payload);
+      const attempt = checkoutAttempt.current;
+      checkoutAttempt.current = null;
+      const duration = attempt ? Math.round(performance.now() - attempt.startedAt) : undefined;
+      trackSavedBill(recorded, { ...attempt, duration_ms: duration, quantity: recorded.items.reduce((n, item) => n + item.qty, 0) });
       setRetrySale(null);
       setLastCompletedSale({
         shop,
+        invoiceId: recorded.id,
         items: recorded.items,
         total: recorded.total,
         method: recorded.paymentType.toUpperCase(),
@@ -117,6 +157,7 @@ export default function QuickSale() {
         });
       }
     } catch (err) {
+      trackProductEvent('Bill Save Failed', checkoutAttempt.current, payload.requestId);
       setRetrySale(payload.paymentId || !err.status || err.status >= 500 ? payload : null);
       showToast(err.message || 'Sale failed', 'error');
     } finally {
@@ -143,7 +184,7 @@ export default function QuickSale() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <button
               className="btn btn-primary"
-              onClick={() => lastCompletedSale && generateInvoice(lastCompletedSale)}
+              onClick={() => { trackProductEvent('Invoice Viewed', { invoice_id: lastCompletedSale.invoiceId, surface: 'quick_sale' }); generateInvoice(lastCompletedSale); }}
               style={{ padding: '16px', fontSize: '1.05rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, background: '#10b981', boxShadow: '0 4px 14px rgba(16,185,129,0.3)' }}
             >
               <span>🖨️ Print Receipt / Invoice</span>
@@ -151,7 +192,7 @@ export default function QuickSale() {
 
             <button
               className="btn btn-secondary"
-              onClick={() => lastCompletedSale && downloadInvoice(lastCompletedSale).catch(err => showToast(err.message || 'Could not create the bill PDF', 'error'))}
+              onClick={() => downloadInvoice(lastCompletedSale).then(() => trackProductEvent('Invoice Viewed', { invoice_id: lastCompletedSale.invoiceId, surface: 'quick_sale' })).catch(err => showToast(err.message || 'Could not create the bill PDF', 'error'))}
               style={{ padding: '14px', fontSize: '1rem' }}
             >
               ⬇️ Download Bill (PDF)
@@ -253,6 +294,23 @@ export default function QuickSale() {
 
           <div className="card" style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
             <label htmlFor="sale-customer-mode">Bill for</label>
+            {variant === 'test' ? (
+              <select id="sale-customer-mode" className="input" value={buyerMode === 'existing' ? customerId : buyerMode} onChange={e => {
+                const value = e.target.value;
+                const selectingCustomer = !['walk-in', 'new'].includes(value);
+                setBuyerMode(selectingCustomer ? 'existing' : value);
+                setCustomerId(selectingCustomer ? value : '');
+                setShowCredit(false);
+              }}>
+                <option value="walk-in">Walk-in customer</option>
+                <option value="new">Enter customer details</option>
+                <optgroup label="Existing customers">
+                  {customers.map(customer => (
+                    <option key={customer.id} value={customer.id}>{customer.name}{customer.phone ? ' · ' + customer.phone : ''}</option>
+                  ))}
+                </optgroup>
+              </select>
+            ) : (
             <select id="sale-customer-mode" className="input" value={buyerMode} onChange={e => {
               setBuyerMode(e.target.value);
               setShowCredit(false);
@@ -261,7 +319,8 @@ export default function QuickSale() {
               <option value="existing">Existing customer</option>
               <option value="new">Enter customer details</option>
             </select>
-            {buyerMode === 'existing' && <>
+            )}
+            {buyerMode === 'existing' && variant !== 'test' && <>
               <input className="input" aria-label="Find customer" placeholder="Search by name or mobile number"
                 value={customerSearch} onChange={e => { setCustomerSearch(e.target.value); setCustomerId(''); }} />
               <select className="input" aria-label="Select customer" value={customerId} onChange={e => setCustomerId(e.target.value)}>
@@ -318,7 +377,7 @@ export default function QuickSale() {
           <button
             onClick={() => {
               if (buyerMode === 'walk-in') {
-                setBuyerMode('existing');
+                setBuyerMode(variant === 'test' ? 'new' : 'existing');
                 showToast('Select or enter a customer for Udhaar', 'warning');
               } else if (validBuyer) setShowCredit(true);
             }}
@@ -333,7 +392,7 @@ export default function QuickSale() {
               <button className="btn btn-ghost" onClick={() => setShowCredit(false)}>Cancel</button>
             </div>
           )}
-          <button className="btn btn-ghost btn-full" onClick={() => { setShowResult(false); setSaleItems([]); clearBuyer(); }} style={{ marginTop: 16 }}>Discard Order</button>
+          <button className="btn btn-ghost btn-full" onClick={() => { abandonCheckout('discard'); setShowResult(false); setSaleItems([]); clearBuyer(); }} style={{ marginTop: 16 }}>Discard Order</button>
           </fieldset>
           {retrySale && (
             <button className="btn btn-primary btn-full" disabled={loading} onClick={() => submitSale(retrySale)}>
@@ -348,6 +407,7 @@ export default function QuickSale() {
             customerPhone={buyerMode === 'existing' ? selectedCustomer?.phone : buyer.customerPhone}
             initialAmount={total}
             purpose="checkout"
+            checkoutAnalytics={checkoutAttempt.current}
             onSuccess={(payment) => {
               if (!payment?.id || !['Paid', 'Successful'].includes(payment.status)) return;
               setShowQRModal(false);

@@ -9,6 +9,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
 import api from '../api';
 import { trackEvent } from '../utils/analytics';
+import { trackPaymentOutcome } from '../utils/productAnalytics';
 import { generateInvoice, downloadInvoice } from '../utils/generateInvoice';
 import { useStore } from '../context/StoreContext';
 
@@ -27,6 +28,7 @@ export default function PaymentQRModal({
   note = '',
   saleId = null,
   purpose = 'counter',
+  checkoutAnalytics,
   onSuccess = null,
   onPaymentSuccess = null,
   startFullScreen = false
@@ -237,6 +239,7 @@ export default function PaymentQRModal({
 
   const handleLiveUpdate = (updated) => {
     if (!updated || !updated.status) return;
+    trackPaymentOutcome(updated, checkoutAnalytics);
 
     if (updated.status === 'Successful' || updated.status === 'Paid') {
       setPaymentStatus(updated.status);
@@ -380,6 +383,7 @@ export default function PaymentQRModal({
 
       setPaymentRecord(updated);
       setPaymentStatus('Paid');
+      trackPaymentOutcome(updated, checkoutAnalytics);
       stopTracking();
       setFeedbackMessage({ 
         type: 'success', 

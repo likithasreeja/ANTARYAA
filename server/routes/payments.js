@@ -152,7 +152,7 @@ async function applyCounterLedger(payment, previousPaid, final, session) {
   if (final && amount > 0) {
     const id = uuidv4();
     const sale = new db.sales({
-      id, shopId, customerId: customer?.id, customerName: customer?.name || payment.customerName,
+      id, shopId, paymentId: payment.id, customerId: customer?.id, customerName: customer?.name || payment.customerName,
       invoiceNumber: 'INV-' + id.toUpperCase(), isDemo: isSampleCustomer(customer),
       amount,
       method: ['cash', 'card', 'upi'].includes(payment.paymentMethod) ? payment.paymentMethod : 'upi',
@@ -161,6 +161,8 @@ async function applyCounterLedger(payment, previousPaid, final, session) {
     await sale.save({ session });
     await persistPurchase(customer, sale, session, { creditDelta: -repayment, paidDelta: money(amount + repayment) });
     payment.saleId = sale.id;
+    payment.invoiceAmount = sale.isDemo ? 0 : sale.amount;
+    payment.invoiceAnalytics = sale.analytics;
     payment.invoiceNumber = sale.invoiceNumber;
     if (customer) payment.customerId = customer.id;
   } else if (customer && repayment > 0) {
@@ -795,6 +797,7 @@ router.post('/', async (req, res) => {
       id: paymentId,
       shopId: req.shopId,
       customerId: custId,
+      isDemo: isSampleCustomer(matchedCustomer),
       customerName: custName,
       customerPhone: custPhone,
       amount: numAmount,

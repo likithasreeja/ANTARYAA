@@ -8,8 +8,9 @@ import {
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { getGAStatus, subscribeToEvents, TRACKED_EVENTS_CATALOG, trackEvent } from '../utils/analytics';
+import { getProductAnalyticsStatus } from '../utils/productAnalytics';
 import { getMixpanelStatus } from '../utils/mixpanel';
-import { MIXPANEL_EVENTS_CATALOG } from '../utils/mixpanelConfig';
+import { EVENT_FIELDS } from '../utils/productAnalyticsEvents';
 
 export default function AnalyticsSetup() {
   const { showToast } = useStore();
@@ -21,6 +22,7 @@ export default function AnalyticsSetup() {
   const [copiedKey, setCopiedKey] = useState(false);
   const [copiedMixpanel, setCopiedMixpanel] = useState(false);
   const [filterEvent, setFilterEvent] = useState('all');
+  const productAnalyticsStatus = getProductAnalyticsStatus();
 
   useEffect(() => {
     // Subscribe to live events stream
@@ -52,13 +54,9 @@ export default function AnalyticsSetup() {
     showToast('Test event `ga_test_event` sent — check GA4 Realtime 🚀');
   };
 
-  const handleFireMixpanelTestEvent = () => {
-    trackEvent('mixpanel_test_event', { source: 'analytics_setup_page' });
-    showToast(
-      mixpanelStatus.isInitialized
-        ? 'Mixpanel test event mapped as Feature Used — check Mixpanel Live View'
-        : 'Mixpanel token is not configured, so the test stayed local'
-    );
+  const handleProductAnalyticsTest = () => {
+    trackEvent('mixpanel_test_event', { surface: 'analytics_setup' });
+    showToast('Connection test queued. Check each configured provider’s live events for delivery.');
   };
 
   const statusView = {
@@ -76,6 +74,14 @@ export default function AnalyticsSetup() {
   return (
     <div className="page" style={{ paddingTop: 16, paddingBottom: 80 }}>
       
+      <section className="card" style={{ padding: 16, marginBottom: 16 }}>
+        <h2 style={{ marginTop: 0 }}>Product analytics</h2>
+        <ul style={{ paddingLeft: 18 }}>
+          {Object.entries(productAnalyticsStatus).map(([provider, configured]) => (
+            <li key={provider}>{provider} · {configured ? 'Configured' : 'Project key needed'}</li>
+          ))}
+        </ul>
+      </section>
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -85,14 +91,14 @@ export default function AnalyticsSetup() {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <h1 className="page-title" style={{ fontSize: '1.6rem', margin: 0, fontWeight: 900, letterSpacing: '-0.5px' }}>
-                Google Analytics 4 (GA4) Admin
+                Analytics Setup
               </h1>
               <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '3px 8px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.2)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.4)' }}>
                 PRODUCT ANALYTICS
               </span>
             </div>
             <p className="page-subtitle" style={{ fontSize: '0.84rem', margin: '2px 0 0', color: 'var(--text-secondary)' }}>
-              GA4 and Mixpanel configuration, tracked events catalog, and live session debugger
+              Project configuration, event catalog, and recent activity
             </p>
           </div>
         </div>
@@ -101,8 +107,8 @@ export default function AnalyticsSetup() {
           <button className="btn btn-secondary" onClick={handleFireTestEvent} style={{ padding: '8px 14px', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: 6 }}>
             <Send size={15} /> Trigger GA4 Test Event
           </button>
-          <button className="btn btn-secondary" onClick={handleFireMixpanelTestEvent} style={{ padding: '8px 14px', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Send size={15} /> Trigger Mixpanel Test Event
+          <button className="btn btn-secondary" disabled={!Object.values(productAnalyticsStatus).some(Boolean)} onClick={handleProductAnalyticsTest} style={{ padding: '8px 14px', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Send size={15} /> Send connection test
           </button>
         </div>
       </div>
@@ -322,9 +328,9 @@ export default function AnalyticsSetup() {
                   <span style={{ fontSize: '0.7rem', padding: '2px 8px', borderRadius: '6px', background: ev.isSentToGA ? 'rgba(16,185,129,0.15)' : 'rgba(56,189,248,0.15)', color: ev.isSentToGA ? '#34d399' : '#38bdf8', fontWeight: 700 }}>
                     {ev.isSentToGA ? 'Sent to GA4' : ev.pending ? 'Queued' : 'Local only (not sent)'}
                   </span>
-                  {ev.mixpanelEvents?.length > 0 && (
-                    <span style={{ fontSize: '0.7rem', padding: '2px 8px', borderRadius: '6px', background: ev.isSentToMixpanel ? 'rgba(16,185,129,0.15)' : 'rgba(251,191,36,0.15)', color: ev.isSentToMixpanel ? '#34d399' : '#fbbf24', fontWeight: 700 }}>
-                      Mixpanel: {ev.mixpanelEvents.join(', ')}
+                  {ev.productEvents?.length > 0 && (
+                    <span style={{ fontSize: '0.7rem', padding: '2px 8px', borderRadius: '6px', background: 'rgba(56,189,248,0.15)', color: '#38bdf8', fontWeight: 700 }}>
+                      {ev.productEvents.join(', ')}
                     </span>
                   )}
                   <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
@@ -374,25 +380,22 @@ export default function AnalyticsSetup() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
           <Layers size={20} color="#38bdf8" />
           <h2 style={{ fontSize: '1.2rem', fontWeight: 900, color: 'white', margin: 0 }}>
-            Mixpanel Events Catalog ({MIXPANEL_EVENTS_CATALOG.length} Events)
+            Product Analytics Events
           </h2>
         </div>
         <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '0 0 16px' }}>
-          These Mixpanel event names are mapped from existing GA/internal events. Customer names, phones, UPI IDs, and credentials are never sent.
+          Event names and permitted properties for Mixpanel, Amplitude, and PostHog.
         </p>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 12 }}>
-          {MIXPANEL_EVENTS_CATALOG.map((item, idx) => (
-            <div key={idx} style={{ padding: 14, background: 'rgba(255,255,255,0.025)', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)' }}>
+          {Object.entries(EVENT_FIELDS).map(([name, fields]) => (
+            <div key={name} style={{ padding: 14, background: 'rgba(255,255,255,0.025)', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)' }}>
               <div style={{ fontWeight: 800, color: '#38bdf8', fontFamily: 'monospace', fontSize: '0.85rem' }}>
-                {item.name}
-              </div>
-              <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginTop: 4, lineHeight: 1.4 }}>
-                {item.desc}
+                {name}
               </div>
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                {item.params.map((p, pIdx) => (
-                  <span key={pIdx} style={{ background: 'rgba(255,255,255,0.05)', padding: '2px 6px', borderRadius: '4px' }}>
-                    {p}
+                {fields.map(field => (
+                  <span key={field} style={{ background: 'rgba(255,255,255,0.05)', padding: '2px 6px', borderRadius: '4px' }}>
+                    {field}
                   </span>
                 ))}
               </div>

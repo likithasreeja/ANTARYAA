@@ -53,7 +53,8 @@ async function syncProduct(shopId, product, qtySold, session) {
 function accountReceipt(shop, sale) {
   return {
     synced: true, shopName: shop.name, customerName: sale.customerName || null,
-    invoiceNumber: invoiceNumber(sale), customerId: sale.customerId
+    invoiceNumber: invoiceNumber(sale), invoiceId: sale.id, customerId: sale.customerId,
+    analytics: sale.analytics, isDemo: sale.isDemo
   };
 }
 

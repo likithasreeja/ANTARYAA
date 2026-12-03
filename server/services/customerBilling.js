@@ -114,15 +114,24 @@ async function persistPurchase(customer, sale, session, { creditDelta, paidDelta
   const sales = await db.sales.find({ shopId: sale.shopId, customerId: customer.id })
     .select('amount timestamp').session(session).lean();
   const summary = purchaseSummary(sales);
+  const past = sales.filter(entry => !entry._id.equals(sale._id));
+  const segment = customerSegment(summary);
+  sale.analytics = {
+    customerCreated: customer.isNew,
+    purchaseCount: summary.totalTransactions,
+    segment,
+    previousSegment: past.length ? customerSegment(purchaseSummary(past)) : undefined
+  };
   customer.set({
     ...summary,
-    customerType: customerSegment(summary),
+    customerType: segment,
     status: 'Active',
     totalCredit: money(Math.max(0, (customer.totalCredit || 0) + (creditDelta ?? (sale.method === 'udhaar' ? sale.amount : 0)))),
     amountPaid: money((customer.amountPaid || 0) + (paidDelta ?? (sale.method === 'udhaar' ? 0 : sale.amount)))
   });
   customer.paymentStatus = customer.totalCredit > 0 ? 'Pending' : 'Paid';
   await customer.save({ session });
+  await sale.save({ session });
 }
 
 async function billingTransaction(work) {

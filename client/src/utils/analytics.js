@@ -13,12 +13,9 @@
  * - Maintains an in-memory event bus for live UI debugging and MSE presentations
  */
 
-import {
-  identifyMixpanelUser,
-  initMixpanel,
-  resetMixpanelUser,
-  trackMixpanelFromGa
-} from './mixpanel';
+import { initMixpanel } from './mixpanel';
+import { resetProductAnalyticsUser, setProductAnalyticsUser, trackProductEvent, updatePublicReplay } from './productAnalytics';
+import { analyticsRoute, legacyProductEvents } from './productAnalyticsEvents';
 
 const GA_MEASUREMENT_ID = import.meta.env.VITE_GA_MEASUREMENT_ID || '';
 
@@ -131,8 +128,8 @@ function sanitizeParams(params = {}) {
   const sanitized = { ...params };
 
   // Strip phone numbers, passwords, personal secrets
-  ['password', 'phone', 'fullPhone', 'userPassword', 'secret', 'email', 'ownerName', 'token'].forEach(key => {
-    if (sanitized[key]) {
+  ['password', 'phone', 'fullPhone', 'userPassword', 'secret', 'email', 'ownerName', 'customerName', 'name', 'city', 'token', 'reason', 'product_name'].forEach(key => {
+    if (Object.hasOwn(sanitized, key)) {
       delete sanitized[key];
     }
   });
@@ -150,10 +147,12 @@ function sanitizeParams(params = {}) {
 export function trackPageView(pageName, pagePath) {
   const path = pagePath || (typeof window !== 'undefined' ? window.location.pathname : '/');
   const title = pageName || document.title || path;
+  const route = analyticsRoute(path);
+  updatePublicReplay(route);
   const params = {
     page_title: title,
-    page_location: typeof window !== 'undefined' ? window.location.href : '',
-    page_path: path
+    page_location: typeof window !== 'undefined' ? window.location.origin + route : '',
+    page_path: route
   };
 
   if (isDuplicate('page_view', params)) return;
@@ -167,13 +166,12 @@ export function trackPageView(pageName, pagePath) {
     pending: scriptStatus === 'loading'
   };
 
-  const mixpanelResult = trackMixpanelFromGa('page_view', {
-    page_name: title,
-    page_title: title,
-    page_path: path
-  });
-  eventEntry.mixpanelEvents = mixpanelResult.mapped.map(event => event.name);
-  eventEntry.isSentToMixpanel = mixpanelResult.sent.length > 0;
+  trackProductEvent('Page Viewed', { route });
+  if (route === '/dashboard') trackProductEvent('Daily Sales Viewed', { surface: 'dashboard' });
+  if (route === '/stock') trackProductEvent('Inventory Report Viewed', { surface: 'stock' });
+  eventEntry.productEvents = route === '/dashboard'
+    ? ['Page Viewed', 'Daily Sales Viewed']
+    : route === '/stock' ? ['Page Viewed', 'Inventory Report Viewed'] : ['Page Viewed'];
 
   eventDebugLog.unshift(eventEntry);
   if (eventDebugLog.length > 100) eventDebugLog.pop();
@@ -201,9 +199,13 @@ export function trackEvent(eventName, params = {}) {
     pending: scriptStatus === 'loading'
   };
 
-  const mixpanelResult = trackMixpanelFromGa(eventName, cleanParams);
-  eventEntry.mixpanelEvents = mixpanelResult.mapped.map(event => event.name);
-  eventEntry.isSentToMixpanel = mixpanelResult.sent.length > 0;
+  const canonical = legacyProductEvents[eventName];
+  if (canonical === 'User Signed Up') {
+    trackProductEvent(canonical, {}, cleanParams.shop_id, undefined, cleanParams.shop_id);
+  } else if (canonical) {
+    trackProductEvent(canonical, cleanParams);
+  }
+  eventEntry.productEvents = canonical ? [canonical] : [];
 
   eventDebugLog.unshift(eventEntry);
   if (eventDebugLog.length > 100) eventDebugLog.pop();
@@ -226,20 +228,19 @@ export function trackEvent(eventName, params = {}) {
  */
 export function setAnalyticsUser(shop) {
   if (typeof window === 'undefined' || !shop?.id) return;
-  identifyMixpanelUser(shop);
+  setProductAnalyticsUser(shop);
   if (!window.gtag) return;
   if (currentUserId === shop.id) return;
   currentUserId = shop.id;
 
   window.gtag('set', { user_id: shop.id });
   window.gtag('set', 'user_properties', {
-    shop_id: shop.id,
-    shop_city: shop.city || 'unknown'
+    shop_id: shop.id
   });
 }
 
 export function clearAnalyticsUser() {
-  resetMixpanelUser();
+  resetProductAnalyticsUser();
   if (typeof window === 'undefined' || !window.gtag || !currentUserId) return;
   currentUserId = null;
   window.gtag('set', { user_id: null });

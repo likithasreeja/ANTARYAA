@@ -18,15 +18,16 @@ import {
   sanitizeMixpanelProperties
 } from './mixpanelConfig';
 
-const MIXPANEL_TOKEN = import.meta.env.VITE_MIXPANEL_TOKEN || '';
-const MIXPANEL_API_HOST = (import.meta.env.VITE_MIXPANEL_API_HOST || '').trim();
+const env = import.meta.env.VITE_VERCEL_ENV === 'preview' ? 'development' : getAnalyticsEnvironment(import.meta.env.MODE);
+const MIXPANEL_TOKEN = (env === 'development' ? import.meta.env.VITE_MIXPANEL_TOKEN_DEV : import.meta.env.VITE_MIXPANEL_TOKEN) || '';
+const MIXPANEL_API_HOST = (env === 'development' ? import.meta.env.VITE_MIXPANEL_API_HOST_DEV : import.meta.env.VITE_MIXPANEL_API_HOST)?.trim();
 
 let initAttempted = false;
 let enabled = false;
 let identifiedShopId = null;
 
 function environment() {
-  return getAnalyticsEnvironment(import.meta.env.MODE);
+  return env;
 }
 
 function commonProperties() {
@@ -71,24 +72,20 @@ export function initMixpanel() {
     const config = {
       // SPA page views are emitted from React Router as "Page Viewed".
       track_pageview: false,
-      persistence: 'localStorage',
+      disable_persistence: true,
       ignore_dnt: false,
       ip: false,
       debug: Boolean(import.meta.env.DEV),
-      // Limit autocapture so customer/payment form fields are not ingested.
-      autocapture: {
-        pageview: false,
-        click: true,
-        input: false,
-        scroll: true,
-        submit: false,
-        capture_text_content: false,
-        rage_click: true,
-        dead_click: true
-      }
+      autocapture: false,
+      save_referrer: false,
+      skip_first_touch_marketing: true,
+      record_sessions_percent: 0,
+      stop_utm_persistence: true,
+      property_blacklist: ['$current_url', '$referrer', '$referring_domain', '$initial_referrer',
+        '$initial_referring_domain', '$search', '$ip', '$pathname', '$host', '$browser_version']
     };
 
-    if (MIXPANEL_API_HOST) {
+    if (['https://api.mixpanel.com', 'https://api-eu.mixpanel.com', 'https://api-in.mixpanel.com'].includes(MIXPANEL_API_HOST)) {
       config.api_host = MIXPANEL_API_HOST;
     }
 
@@ -155,12 +152,10 @@ export function identifyMixpanelUser(shop) {
     mixpanel.identify(String(shop.id));
     mixpanel.register({
       shop_id: String(shop.id),
-      shop_city: shop.city || 'unknown',
       environment: environment()
     });
     mixpanel.people.set({
       shop_id: String(shop.id),
-      shop_city: shop.city || 'unknown',
       environment: environment()
     });
     identifiedShopId = shop.id;

@@ -21,6 +21,9 @@ function saleResponse(sale) {
     createdAt: sale.timestamp,
     items: sale.items,
     customerId: sale.customerId,
+    analytics: sale.analytics,
+    isDemo: sale.isDemo,
+    paymentId: sale.paymentId,
     customerName: sale.customerName
   };
 }
@@ -125,7 +128,7 @@ router.post('/', async (req, res) => {
       }
 
       const sale = new db.sales({
-        id, shopId, requestId: requestId || undefined, invoiceNumber: 'INV-' + id.toUpperCase(),
+        id, shopId, paymentId: payment?.id, requestId: requestId || undefined, invoiceNumber: 'INV-' + id.toUpperCase(),
         customerId: customer?.id, customerName: customer?.name,
         method, items: processed, amount, isDemo: isSampleCustomer(customer)
       });

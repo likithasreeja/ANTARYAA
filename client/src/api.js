@@ -1,3 +1,5 @@
+import { trackInventoryLevels, trackProductEvent } from './utils/productAnalytics';
+
 // In production, VITE_API_URL points to backend. In dev, Vite proxy handles /api.
 const API_URL = import.meta.env.VITE_API_URL || '/api';
 
@@ -81,12 +83,35 @@ const api = {
   completeSetup: () => api.put('/auth/setup-complete', {}),
 
   // Products
-  getProducts: () => api.get('/products'),
-  addProduct: (data) => api.post('/products', data),
-  addProductsBulk: (products) => api.post('/products/bulk', { products }),
-  updateProduct: (id, data) => api.put(`/products/${id}`, data),
-  addStock: (id, data) => api.put(`/products/${id}/add-stock`, data),
-  deleteProduct: (id) => api.delete(`/products/${id}`),
+  getProducts: () => api.get('/products').then(products => { trackInventoryLevels(products, 'stock'); return products; }),
+  addProduct: (data) => api.post('/products', data).then(product => {
+    if (!product.isDemo) trackProductEvent('Product Added', { product_id: product.id, product_category: product.category, quantity: product.quantity }, product.id);
+    return product;
+  }),
+  addProductsBulk: (products) => api.post('/products/bulk', { products }).then(created => {
+    if (Array.isArray(created)) {
+      for (const product of created) {
+        if (!product.isDemo) trackProductEvent('Product Added', { product_id: product.id, product_category: product.category, quantity: product.quantity }, product.id);
+      }
+    }
+    return created;
+  }),
+  updateProduct: (id, data) => api.put('/products/' + id, data).then(product => {
+    if (!product.isDemo) {
+      const props = { product_id: id, product_category: product.category, quantity: product.quantity };
+      trackProductEvent('Product Updated', props);
+      if (data.quantity !== undefined) trackProductEvent('Inventory Updated', props);
+    }
+    return product;
+  }),
+  addStock: (id, data) => api.put('/products/' + id + '/add-stock', data).then(result => {
+    trackProductEvent('Inventory Updated', { product_id: id, quantity: Number(data.quantity), surface: 'stock' });
+    return result;
+  }),
+  deleteProduct: (id) => api.delete('/products/' + id).then(result => {
+    trackProductEvent('Product Deleted', { product_id: id }, id);
+    return result;
+  }),
   seedDemoProducts: () => api.post('/products/seed-demo', {}),
 
   // Sales
@@ -107,8 +132,14 @@ const api = {
   getCustomerDetails: (id) => api.get(`/customers/${id}/details`),
   seedDemoCustomers: () => api.post('/customers/seed-demo', {}),
   seed30DemoCustomers: () => api.post('/customers/seed-30-demo', {}),
-  addCustomer: (data) => api.post('/customers', data),
-  updateCustomer: (id, data) => api.put(`/customers/${id}`, data),
+  addCustomer: (data) => api.post('/customers', data).then(customer => {
+    if (!customer.isDemo) trackProductEvent('Customer Created', { customer_id: customer.id, surface: 'manual' }, customer.id);
+    return customer;
+  }),
+  updateCustomer: (id, data) => api.put('/customers/' + id, data).then(customer => {
+    if (!customer.isDemo) trackProductEvent('Customer Updated', { customer_id: id, surface: 'customers' });
+    return customer;
+  }),
   payCredit: (id, amount) => api.put(`/customers/${id}/pay-credit`, { amount }),
   deleteCustomer: (id) => api.delete(`/customers/${id}`),
 
