@@ -132,18 +132,6 @@ export default function QuickSale() {
 
   const total = Math.round((saleItems.reduce((sum, i) => sum + i.itemTotal, 0) + Number.EPSILON) * 100) / 100;
   const selectedCustomer = customers.find(customer => customer.id === customerId);
-  const customerQuery = customerSearch.trim().toLowerCase();
-  const customerDigits = customerQuery.replace(/\D/g, '').slice(-10);
-  const matchingCustomers = customers.filter(customer =>
-    customer.name.toLowerCase().includes(customerQuery)
-    || (customerDigits && customer.phone?.replace(/\D/g, '').includes(customerDigits))
-  );
-  const chooseBuyer = (mode, id = '') => {
-    setBuyerMode(mode);
-    setCustomerId(id);
-    setCustomerSearch('');
-    setShowCredit(false);
-  };
   const buyer = buyerMode === 'existing' ? { customerId }
     : buyerMode === 'new' ? { customerName: customerName.trim(), customerPhone: customerPhone.trim(), customerCity: customerCity.trim() }
     : {};
@@ -349,48 +337,23 @@ export default function QuickSale() {
           </div>
 
           <div className="card" style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
-            <label htmlFor={variant === 'test' ? 'sale-customer-search' : 'sale-customer-mode'}>Bill for</label>
+            <label htmlFor="sale-customer-mode">Bill for</label>
             {variant === 'test' ? (
-              <>
-                <input id="sale-customer-search" type="search" className="input" autoComplete="off"
-                  aria-label="Search existing customers" placeholder="Search by name or mobile number"
-                  value={customerSearch} onChange={e => {
-                    setCustomerSearch(e.target.value);
-                    setBuyerMode('existing');
-                    setCustomerId('');
-                    setShowCredit(false);
-                  }} />
-                {customerQuery && (
-                  <>
-                    <small role="status">{matchingCustomers.length
-                      ? `${matchingCustomers.length} ${matchingCustomers.length === 1 ? 'match' : 'matches'}`
-                      : 'No matching customers'}</small>
-                    {matchingCustomers.length > 0 && (
-                      <div role="group" aria-label="Matching existing customers" style={{ display: 'grid', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
-                        {matchingCustomers.map(customer => (
-                          <button key={customer.id} type="button" className="btn btn-secondary"
-                            style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
-                            onClick={() => chooseBuyer('existing', customer.id)}>
-                            <span>{customer.name}</span>
-                            {customer.phone && <small>Ends in {customer.phone.replace(/\D/g, '').slice(-4)}</small>}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
-                {buyerMode === 'existing' && selectedCustomer && (
-                  <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-primary)' }}>
-                    <Check size={16} aria-hidden="true" /> Selected customer: {selectedCustomer.name}
-                  </div>
-                )}
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button type="button" className={`btn ${buyerMode === 'walk-in' ? 'btn-primary' : 'btn-secondary'}`}
-                    aria-pressed={buyerMode === 'walk-in'} onClick={() => chooseBuyer('walk-in')}>Walk-in customer</button>
-                  <button type="button" className={`btn ${buyerMode === 'new' ? 'btn-primary' : 'btn-secondary'}`}
-                    aria-pressed={buyerMode === 'new'} onClick={() => chooseBuyer('new')}>Enter customer details</button>
-                </div>
-              </>
+              <select id="sale-customer-mode" className="input" value={buyerMode === 'existing' ? customerId : buyerMode} onChange={e => {
+                const value = e.target.value;
+                const selectingCustomer = !['walk-in', 'new'].includes(value);
+                setBuyerMode(selectingCustomer ? 'existing' : value);
+                setCustomerId(selectingCustomer ? value : '');
+                setShowCredit(false);
+              }}>
+                <option value="walk-in">Walk-in customer</option>
+                <option value="new">Enter customer details</option>
+                <optgroup label="Existing customers">
+                  {customers.map(customer => (
+                    <option key={customer.id} value={customer.id}>{customer.name}{customer.phone ? ' · ' + customer.phone : ''}</option>
+                  ))}
+                </optgroup>
+              </select>
             ) : (
             <select id="sale-customer-mode" className="input" value={buyerMode} onChange={e => {
               setBuyerMode(e.target.value);
@@ -406,7 +369,12 @@ export default function QuickSale() {
                 value={customerSearch} onChange={e => { setCustomerSearch(e.target.value); setCustomerId(''); }} />
               <select className="input" aria-label="Select customer" value={customerId} onChange={e => setCustomerId(e.target.value)}>
                 <option value="">Select a customer</option>
-                {matchingCustomers.map(customer => (
+                {customers.filter(customer => {
+                  const search = customerSearch.trim().toLowerCase();
+                  const digits = search.replace(/\D/g, '').slice(-10);
+                  return customer.name.toLowerCase().includes(search)
+                    || (digits && customer.phone?.replace(/\D/g, '').includes(digits));
+                }).map(customer => (
                   <option key={customer.id} value={customer.id}>{customer.name}{customer.phone ? ' ? ' + customer.phone : ''}</option>
                 ))}
               </select>
