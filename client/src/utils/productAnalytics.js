@@ -195,6 +195,7 @@ export function setProductAnalyticsUser(shop) {
   lowStock.clear();
   posthogVariant = undefined;
   posthogReadyShop = undefined;
+  notifyCheckoutVariant();
   schedule('mixpanel', () => { if (initMixpanel()) identifyMixpanelUser({ id }); });
   schedule('amplitude', async () => { (await amp())?.setUserId(id); });
   schedule('posthog', async () => {
@@ -206,6 +207,7 @@ export function setProductAnalyticsUser(shop) {
         if (context?.errorsLoading || sdk.get_distinct_id() !== shopId) return;
         posthogReadyShop = shopId;
         posthogVariant = variants?.[CHECKOUT_FLAG];
+        notifyCheckoutVariant();
       });
     }
     if (sdk.get_distinct_id() !== id) sdk.identify(id);
@@ -218,6 +220,7 @@ export function resetProductAnalyticsUser() {
   lowStock.clear();
   posthogReadyShop = undefined;
   posthogVariant = undefined;
+  notifyCheckoutVariant();
   guestId = undefined;
   try { sessionStorage.removeItem('antarya-analytics-guest'); } catch { /* restricted browser */ }
   schedule('mixpanel', resetMixpanelUser);
@@ -248,6 +251,17 @@ export function updatePublicReplay(path) {
 export function checkoutExperimentVariant() {
   return shopId && posthogReadyShop === shopId && ['control', 'test'].includes(posthogVariant)
     ? posthogVariant : undefined;
+}
+
+const checkoutVariantSubscribers = new Set();
+
+export function subscribeToCheckoutVariant(onChange) {
+  checkoutVariantSubscribers.add(onChange);
+  return () => checkoutVariantSubscribers.delete(onChange);
+}
+
+function notifyCheckoutVariant() {
+  checkoutVariantSubscribers.forEach(onChange => onChange());
 }
 
 export function trackCheckoutExposure(checkoutId, variant) {

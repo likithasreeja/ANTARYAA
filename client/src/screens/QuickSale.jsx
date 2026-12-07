@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { useStore } from '../context/StoreContext';
 import { Check, Plus, Minus, ShoppingBag, ArrowLeft, Search, QrCode } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 import { generateInvoice, downloadInvoice } from '../utils/generateInvoice';
 import { trackEvent } from '../utils/analytics';
-import { checkoutExperimentVariant, newEventId, trackCheckoutExposure, trackProductEvent, trackSavedBill } from '../utils/productAnalytics';
+import { checkoutExperimentVariant, newEventId, subscribeToCheckoutVariant, trackCheckoutExposure, trackProductEvent, trackSavedBill } from '../utils/productAnalytics';
 import { useProductSearch } from '../utils/useProductSearch';
 import PaymentQRModal from '../components/PaymentQRModal';
 
@@ -20,6 +20,7 @@ export default function QuickSale() {
   const [success, setSuccess] = useState(false);
   const [showManual, setShowManual] = useState(false);
   const [manualSearch, setManualSearch] = useState('');
+  const [selectedProducts, setSelectedProducts] = useState([]);
   const [lastCompletedSale, setLastCompletedSale] = useState(null);
 
   // Credit state
@@ -34,7 +35,9 @@ export default function QuickSale() {
   const [retrySale, setRetrySale] = useState(null);
   const submitting = useRef(false);
   const checkoutAttempt = useRef(null);
-  const variant = checkoutAttempt.current?.checkout_variant;
+  const assignedVariant = useSyncExternalStore(subscribeToCheckoutVariant, checkoutExperimentVariant);
+  const variant = checkoutAttempt.current ? checkoutAttempt.current.checkout_variant : assignedVariant;
+  const multiSelect = variant === 'test';
 
   const abandonCheckout = (exitType) => {
     const attempt = checkoutAttempt.current;
@@ -61,29 +64,51 @@ export default function QuickSale() {
     api.getCustomers().then(setCustomers).catch(() => showToast('Could not load the customer list', 'error'));
   }, []);
 
-  const addManualItem = (product) => {
-    if (saleItems.length === 0) {
-      const price = product.sellingPrice;
-      const amountRange = price <= 100 ? '0-100' : price <= 500 ? '101-500' : price <= 1000 ? '501-1000' : '1000+';
-      trackEvent('checkout_started', { item_count: 1, amount_range: amountRange });
-      const checkout_id = newEventId();
-      const checkout_variant = checkoutExperimentVariant();
-      checkoutAttempt.current = { checkout_id, checkout_variant, startedAt: performance.now() };
-      trackCheckoutExposure(checkout_id, checkout_variant);
-      trackProductEvent('Sale Started', { checkout_id, checkout_variant }, checkout_id);
+  const startCheckout = (product) => {
+    if (checkoutAttempt.current) return;
+    const price = product.sellingPrice;
+    const amountRange = price <= 100 ? '0-100' : price <= 500 ? '101-500' : price <= 1000 ? '501-1000' : '1000+';
+    trackEvent('checkout_started', { item_count: 1, amount_range: amountRange });
+    const checkout_id = newEventId();
+    checkoutAttempt.current = { checkout_id, checkout_variant: variant, startedAt: performance.now() };
+    trackCheckoutExposure(checkout_id, variant);
+    trackProductEvent('Sale Started', { checkout_id, checkout_variant: variant }, checkout_id);
+  };
+
+  const addProducts = (productsToAdd) => {
+    if (productsToAdd.length === 0) return;
+    for (const product of productsToAdd) {
+      const productFields = { product_id: product.id, product_category: product.category, surface: 'quick_sale' };
+      trackProductEvent('Product Viewed', productFields);
+      trackProductEvent('Product Added To Cart', { ...productFields, checkout_id: checkoutAttempt.current?.checkout_id, quantity: 1 });
     }
-    const productFields = { product_id: product.id, product_category: product.category, surface: 'quick_sale' };
-    trackProductEvent('Product Viewed', productFields);
-    trackProductEvent('Product Added To Cart', { ...productFields, checkout_id: checkoutAttempt.current?.checkout_id, quantity: 1 });
-    const existing = saleItems.find(i => i.productId === product.id);
-    if (existing) {
-      setSaleItems(saleItems.map(i => i.productId === product.id ? { ...i, quantity: i.quantity + 1, itemTotal: (i.quantity + 1) * i.price } : i));
-    } else {
-      setSaleItems([...saleItems, { productId: product.id, productName: product.name, quantity: 1, unit: product.unit, price: product.sellingPrice, itemTotal: product.sellingPrice }]);
-    }
+    setSaleItems(items => {
+      const itemsByProduct = new Map(items.map(item => [item.productId, item]));
+      for (const product of productsToAdd) {
+        const existing = itemsByProduct.get(product.id);
+        const item = existing || {
+          productId: product.id, productName: product.name, quantity: 0, unit: product.unit, price: product.sellingPrice
+        };
+        const quantity = item.quantity + 1;
+        itemsByProduct.set(product.id, { ...item, quantity, itemTotal: quantity * item.price });
+      }
+      return [...itemsByProduct.values()];
+    });
     setShowResult(true);
     setShowManual(false);
     setManualSearch('');
+    setSelectedProducts([]);
+  };
+
+  const selectProduct = (product) => {
+    startCheckout(product);
+    if (multiSelect) {
+      setSelectedProducts(selection => selection.some(item => item.id === product.id)
+        ? selection.filter(item => item.id !== product.id)
+        : [...selection, product]);
+    } else {
+      addProducts([product]);
+    }
   };
 
   const updateQty = (productId, delta) => {
@@ -107,6 +132,18 @@ export default function QuickSale() {
 
   const total = Math.round((saleItems.reduce((sum, i) => sum + i.itemTotal, 0) + Number.EPSILON) * 100) / 100;
   const selectedCustomer = customers.find(customer => customer.id === customerId);
+  const customerQuery = customerSearch.trim().toLowerCase();
+  const customerDigits = customerQuery.replace(/\D/g, '').slice(-10);
+  const matchingCustomers = customers.filter(customer =>
+    customer.name.toLowerCase().includes(customerQuery)
+    || (customerDigits && customer.phone?.replace(/\D/g, '').includes(customerDigits))
+  );
+  const chooseBuyer = (mode, id = '') => {
+    setBuyerMode(mode);
+    setCustomerId(id);
+    setCustomerSearch('');
+    setShowCredit(false);
+  };
   const buyer = buyerMode === 'existing' ? { customerId }
     : buyerMode === 'new' ? { customerName: customerName.trim(), customerPhone: customerPhone.trim(), customerCity: customerCity.trim() }
     : {};
@@ -235,23 +272,42 @@ export default function QuickSale() {
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, maxHeight: '60vh', overflowY: 'auto' }}>
-            {products.filter(p => p.name.toLowerCase().includes(manualSearch.toLowerCase())).map(p => (
-              <div key={p.id} onClick={() => addManualItem(p)} className="hover-scale" style={{ background: 'var(--bg-card)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: '1rem', padding: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', cursor: 'pointer' }}>
-                 <div style={{ width: 48, height: 48, borderRadius: '12px', background: 'var(--glass)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 12, fontSize: '1.2rem', fontWeight: 700 }}>{p.name[0]}</div>
-                 <div style={{ fontWeight: 600, fontSize: '0.9rem', marginBottom: 4 }}>{p.name}</div>
-                 <div style={{ color: 'var(--primary)', fontWeight: 800 }}>₹{p.sellingPrice}</div>
-              </div>
-            ))}
+            {products.filter(p => p.name.toLowerCase().includes(manualSearch.toLowerCase())).map(p => {
+              const selected = multiSelect && selectedProducts.some(product => product.id === p.id);
+              return (
+                <button key={p.id} type="button" onClick={() => selectProduct(p)} aria-pressed={multiSelect ? selected : undefined}
+                  className="hover-scale" style={{ background: 'var(--bg-card)', color: 'inherit', border: `1px solid ${selected ? 'var(--primary)' : 'rgba(255,255,255,0.05)'}`, borderRadius: '1rem', padding: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', cursor: 'pointer' }}>
+                  <span style={{ width: 48, height: 48, borderRadius: '12px', background: selected ? 'var(--primary)' : 'var(--glass)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 12, fontSize: '1.2rem', fontWeight: 700 }}>
+                    {selected ? <Check size={22} aria-hidden="true" /> : p.name[0]}
+                  </span>
+                  <span style={{ fontWeight: 600, fontSize: '0.9rem', marginBottom: 4 }}>{p.name}</span>
+                  <span style={{ color: 'var(--primary)', fontWeight: 800 }}>₹{p.sellingPrice}</span>
+                </button>
+              );
+            })}
           </div>
-          
-          {showResult && (
-            <button className="btn btn-ghost btn-full" onClick={() => setShowManual(false)} style={{ marginTop: 20 }}>Cancel</button>
+
+          {multiSelect && (
+            <button type="button" className="btn btn-primary btn-full" disabled={selectedProducts.length === 0}
+              onClick={() => addProducts(selectedProducts)} style={{ marginTop: 12 }}>
+              {selectedProducts.length === 0 ? 'Select products to add' : `Add ${selectedProducts.length} ${selectedProducts.length === 1 ? 'item' : 'items'} to bill`}
+            </button>
+          )}
+          {(showResult || selectedProducts.length > 0) && (
+            <button className="btn btn-ghost btn-full" onClick={() => {
+              if (multiSelect) {
+                setSelectedProducts([]);
+                setManualSearch('');
+                if (!showResult) abandonCheckout('discard');
+              }
+              setShowManual(false);
+            }} style={{ marginTop: 20 }}>Cancel</button>
           )}
         </div>
       )}
 
       {/* Shopping Cart Result */}
-      {showResult && (
+      {showResult && !(multiSelect && showManual) && (
         <div className="animate-in" style={{ position: 'relative' }}>
           <fieldset disabled={loading || !!retrySale || showQRModal} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <div style={{ background: 'var(--bg-card)', border: '1px solid var(--glass-border)', borderRadius: '1.5rem', padding: 20, marginBottom: 20 }}>
@@ -261,7 +317,7 @@ export default function QuickSale() {
                  <ShoppingBag size={20} color="var(--primary)" />
                  <span style={{ fontWeight: 700, fontSize: '1.1rem' }}>Current Order</span>
               </div>
-              <button onClick={() => setShowManual(true)} style={{ background: 'var(--glass)', border: 'none', color: 'white', padding: '6px 12px', borderRadius: '1rem', fontSize: '0.8rem', fontWeight: 600 }}>+ Add Item</button>
+              <button onClick={() => setShowManual(true)} style={{ background: 'var(--glass)', border: 'none', color: 'white', padding: '6px 12px', borderRadius: '1rem', fontSize: '0.8rem', fontWeight: 600 }}>{multiSelect ? '+ Add Items' : '+ Add Item'}</button>
             </div>
 
             {/* Items */}
@@ -293,23 +349,48 @@ export default function QuickSale() {
           </div>
 
           <div className="card" style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
-            <label htmlFor="sale-customer-mode">Bill for</label>
+            <label htmlFor={variant === 'test' ? 'sale-customer-search' : 'sale-customer-mode'}>Bill for</label>
             {variant === 'test' ? (
-              <select id="sale-customer-mode" className="input" value={buyerMode === 'existing' ? customerId : buyerMode} onChange={e => {
-                const value = e.target.value;
-                const selectingCustomer = !['walk-in', 'new'].includes(value);
-                setBuyerMode(selectingCustomer ? 'existing' : value);
-                setCustomerId(selectingCustomer ? value : '');
-                setShowCredit(false);
-              }}>
-                <option value="walk-in">Walk-in customer</option>
-                <option value="new">Enter customer details</option>
-                <optgroup label="Existing customers">
-                  {customers.map(customer => (
-                    <option key={customer.id} value={customer.id}>{customer.name}{customer.phone ? ' · ' + customer.phone : ''}</option>
-                  ))}
-                </optgroup>
-              </select>
+              <>
+                <input id="sale-customer-search" type="search" className="input" autoComplete="off"
+                  aria-label="Search existing customers" placeholder="Search by name or mobile number"
+                  value={customerSearch} onChange={e => {
+                    setCustomerSearch(e.target.value);
+                    setBuyerMode('existing');
+                    setCustomerId('');
+                    setShowCredit(false);
+                  }} />
+                {customerQuery && (
+                  <>
+                    <small role="status">{matchingCustomers.length
+                      ? `${matchingCustomers.length} ${matchingCustomers.length === 1 ? 'match' : 'matches'}`
+                      : 'No matching customers'}</small>
+                    {matchingCustomers.length > 0 && (
+                      <div role="group" aria-label="Matching existing customers" style={{ display: 'grid', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+                        {matchingCustomers.map(customer => (
+                          <button key={customer.id} type="button" className="btn btn-secondary"
+                            style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
+                            onClick={() => chooseBuyer('existing', customer.id)}>
+                            <span>{customer.name}</span>
+                            {customer.phone && <small>Ends in {customer.phone.replace(/\D/g, '').slice(-4)}</small>}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+                {buyerMode === 'existing' && selectedCustomer && (
+                  <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-primary)' }}>
+                    <Check size={16} aria-hidden="true" /> Selected customer: {selectedCustomer.name}
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button type="button" className={`btn ${buyerMode === 'walk-in' ? 'btn-primary' : 'btn-secondary'}`}
+                    aria-pressed={buyerMode === 'walk-in'} onClick={() => chooseBuyer('walk-in')}>Walk-in customer</button>
+                  <button type="button" className={`btn ${buyerMode === 'new' ? 'btn-primary' : 'btn-secondary'}`}
+                    aria-pressed={buyerMode === 'new'} onClick={() => chooseBuyer('new')}>Enter customer details</button>
+                </div>
+              </>
             ) : (
             <select id="sale-customer-mode" className="input" value={buyerMode} onChange={e => {
               setBuyerMode(e.target.value);
@@ -325,12 +406,7 @@ export default function QuickSale() {
                 value={customerSearch} onChange={e => { setCustomerSearch(e.target.value); setCustomerId(''); }} />
               <select className="input" aria-label="Select customer" value={customerId} onChange={e => setCustomerId(e.target.value)}>
                 <option value="">Select a customer</option>
-                {customers.filter(customer => {
-                  const search = customerSearch.trim().toLowerCase();
-                  const digits = search.replace(/\D/g, '').slice(-10);
-                  return customer.name.toLowerCase().includes(search)
-                    || (digits && customer.phone?.replace(/\D/g, '').includes(digits));
-                }).map(customer => (
+                {matchingCustomers.map(customer => (
                   <option key={customer.id} value={customer.id}>{customer.name}{customer.phone ? ' ? ' + customer.phone : ''}</option>
                 ))}
               </select>
