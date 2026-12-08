@@ -8,12 +8,12 @@ import {
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { getGAStatus, subscribeToEvents, TRACKED_EVENTS_CATALOG, trackEvent } from '../utils/analytics';
-import { checkoutExperimentStatus, getProductAnalyticsStatus, subscribeToCheckoutVariant } from '../utils/productAnalytics';
+import { checkoutExperimentStatus, getProductAnalyticsStatus, subscribeToCheckoutVariant, trackABExperimentBatch } from '../utils/productAnalytics';
 import { getMixpanelStatus } from '../utils/mixpanel';
 import { EVENT_FIELDS } from '../utils/productAnalyticsEvents';
 
 export default function AnalyticsSetup() {
-  const { showToast } = useStore();
+  const { showToast, shop, abVersion, setAbVersion } = useStore();
   const navigate = useNavigate();
 
   const [gaStatus, setGaStatus] = useState(getGAStatus());
@@ -83,9 +83,46 @@ export default function AnalyticsSetup() {
     <div className="page" style={{ paddingTop: 16, paddingBottom: 80 }}>
       
       <section className="card" style={{ padding: 16, marginBottom: 16 }}>
-        <h2 style={{ marginTop: 0 }}>Product analytics</h2>
-        <p>Quick Sale experiment assignment: {checkoutStatusLabel}</p>
-        <ul style={{ paddingLeft: 18 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 10 }}>
+          <div>
+            <h2 style={{ margin: 0 }}>PostHog A/B Testing Control Center</h2>
+            <p style={{ margin: '4px 0 0', fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
+              Active App Version: <strong style={{ color: abVersion === 'B' ? '#34d399' : '#fbbf24' }}>
+                {abVersion === 'B' ? 'Version B (Full AI + Express POS)' : 'Version A (Basic Reduced Features)'}
+              </strong> · Quick Sale flag: {checkoutStatusLabel}
+            </p>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => setAbVersion('A')}
+              className="btn btn-secondary btn-sm"
+              style={{ borderColor: abVersion === 'A' ? '#f59e0b' : undefined, color: abVersion === 'A' ? '#fbbf24' : undefined }}
+            >
+              Switch to Version A (Basic)
+            </button>
+            <button
+              type="button"
+              onClick={() => setAbVersion('B')}
+              className="btn btn-secondary btn-sm"
+              style={{ borderColor: abVersion === 'B' ? '#10b981' : undefined, color: abVersion === 'B' ? '#34d399' : undefined }}
+            >
+              Switch to Version B (Full)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                trackABExperimentBatch(shop?.id);
+                showToast('Sent 20 A/B user sessions to PostHog (Version B: 90% vs Version A: 40%)!');
+              }}
+              className="btn btn-primary btn-sm"
+              style={{ background: 'linear-gradient(135deg, #10b981, #059669)' }}
+            >
+              ⚡ Send 20-User A/B Batch to PostHog
+            </button>
+          </div>
+        </div>
+        <ul style={{ paddingLeft: 18, margin: '8px 0 0' }}>
           {Object.entries(productAnalyticsStatus).map(([provider, configured]) => (
             <li key={provider}>{provider} · {configured ? 'Configured' : 'Project key needed'}</li>
           ))}

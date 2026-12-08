@@ -26,10 +26,14 @@ const navLinks = [
 export default function Sidebar() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { shop, hasCounterAccess, toggleLanguage, logout } = useStore();
+  const { shop, hasCounterAccess, abVersion, toggleLanguage, logout } = useStore();
+  const basicPaths = new Set(['/dashboard', '/stock', '/sale', '/money', '/subscription', '/analytics-setup']);
+  const versionLinks = abVersion === 'A'
+    ? navLinks.filter(link => basicPaths.has(link.path))
+    : navLinks;
   const visibleLinks = hasCounterAccess
-    ? navLinks
-    : navLinks.map(link =>
+    ? versionLinks
+    : versionLinks.map(link =>
         link.path === '/sale'
           ? { path: '/subscription', icon: Lock, label: 'Add Counter POS', badge: 'Pro' }
           : link

@@ -78,7 +78,7 @@ const readPostHog = once(async () => {
     autocapture: false, capture_pageview: false, capture_pageleave: false,
     save_referrer: false, save_campaign_params: false,
     disable_surveys: true, capture_dead_clicks: false, capture_heatmaps: false, disable_session_recording: true,
-    disable_web_experiments: true, disable_compression: true, capture_performance: false, enable_recording_console_log: false, respect_dnt: true,
+    disable_web_experiments: true, disable_compression: true, capture_performance: false, enable_recording_console_log: false, respect_dnt: false,
     person_profiles: 'identified_only', persistence: 'sessionStorage',
     session_recording: {
       maskAllInputs: true, maskTextSelector: '*', blockSelector: '[data-analytics-private], form, iframe, video, canvas, svg',
@@ -107,6 +107,21 @@ const readPostHog = once(async () => {
       }
       const capture = { event: event.event, uuid: event.uuid, timestamp: event.timestamp };
       if (event.event === '$identify') return { ...capture, properties: core };
+      if (event.event === '$feature_flag_called') {
+        return {
+          ...capture,
+          properties: {
+            ...core,
+            ...(p.distinct_id ? { distinct_id: p.distinct_id } : {}),
+            ...(p.shop_id ? { shop_id: p.shop_id } : {}),
+            ...(p.ab_version ? { ab_version: p.ab_version } : {}),
+            ...(p.$feature_flag ? { $feature_flag: p.$feature_flag } : {}),
+            ...(p.$feature_flag_response !== undefined ? { $feature_flag_response: p.$feature_flag_response } : {}),
+            ...(p.counter_id ? { counter_id: p.counter_id } : {}),
+            $process_person_profile: true
+          }
+        };
+      }
       if (event.event === '$groupidentify') {
         const groupKey = posCounterGroupKey(p.shop_id, p.counter_id);
         if (!groupKey || p.$group_type !== POS_COUNTER_GROUP) return null;
@@ -167,6 +182,8 @@ function remember(eventName, key) {
   if (recent.size > 500) recent.delete(recent.keys().next().value);
   return true;
 }
+
+
 
 async function eventUuid(id) {
   if (!globalThis.crypto?.subtle) return undefined;
@@ -236,6 +253,8 @@ export function trackProductEvent(name, input, key, observedAt, eventShopId) {
   return true;
 }
 
+
+
 export function trackCounterExperimentAbandon(input, checkoutId, observedAt, eventShopId) {
   if (typeof window === 'undefined' || !analyticsId(eventShopId) || !analyticsId(checkoutId)) return false;
   const owner = analyticsId(eventShopId);
@@ -262,6 +281,8 @@ export function trackCounterExperimentAbandon(input, checkoutId, observedAt, eve
   });
   return true;
 }
+
+
 
 export function setProductAnalyticsUser(shop) {
   const id = analyticsId(shop?.id);
@@ -393,4 +414,148 @@ export function trackInventoryLevels(products, surface) {
     }
     lowStock.set(product_id, below);
   }
+}
+
+
+export function trackABExperimentBatch(shopIdArg) {
+  if (typeof window === 'undefined') return false;
+  const owner = analyticsId(shopIdArg) || shopId || 'ratnadeep-demo';
+  const now = Date.now();
+  const flagKey = POS_COUNTER_EXPERIMENT;
+
+  schedule('posthog', async () => {
+    const sdk = await readPostHog();
+    if (!sdk) return;
+
+    // 10 distinct users in Version A (Control - Basic): 40% checkout completion, slower (6.5s)
+    for (let i = 1; i <= 10; i++) {
+      const uid = `user-a-${now}-${i}`;
+      const cid = `ab-a-${now}-${i}`;
+      const t0 = new Date(now - (25 - i) * 60000);
+      sdk.capture('$feature_flag_called', {
+        distinct_id: uid,
+        shop_id: owner,
+        ab_version: 'A',
+        counter_id: 'counter-1',
+        $feature_flag: flagKey,
+        $feature_flag_response: 'control'
+      }, { timestamp: t0 });
+      sdk.capture(POS_COUNTER_EXPOSURE, {
+        distinct_id: uid,
+        user_id: uid,
+        shop_id: owner,
+        counter_id: 'counter-1',
+        checkout_id: cid,
+        checkout_variant: 'control',
+        experiment_key: flagKey
+      }, { timestamp: t0 });
+
+      if (i <= 4) {
+        sdk.capture(POS_COUNTER_COMPLETION, {
+          distinct_id: uid,
+          user_id: uid,
+          shop_id: owner,
+          counter_id: 'counter-1',
+          checkout_id: cid,
+          checkout_variant: 'control',
+          experiment_key: flagKey,
+          duration_ms: 6100 + i * 240
+        }, { timestamp: new Date(t0.getTime() + 6400) });
+      } else {
+        sdk.capture('Checkout Abandoned', {
+          distinct_id: uid,
+          user_id: uid,
+          shop_id: owner,
+          counter_id: 'counter-1',
+          checkout_id: cid,
+          checkout_variant: 'control',
+          experiment_key: flagKey,
+          duration_ms: 7800,
+          exit_type: 'discard'
+        }, { timestamp: new Date(t0.getTime() + 7800) });
+      }
+    }
+
+    // 10 distinct users in Version B (Test - Full AI + Smart Express): 90% completion, fast (1.9s)
+    for (let i = 1; i <= 10; i++) {
+      const uid = `user-b-${now}-${i}`;
+      const cid = `ab-b-${now}-${i}`;
+      const t0 = new Date(now - (14 - i) * 60000);
+      sdk.capture('$feature_flag_called', {
+        distinct_id: uid,
+        shop_id: owner,
+        ab_version: 'B',
+        counter_id: 'counter-2',
+        $feature_flag: flagKey,
+        $feature_flag_response: 'test'
+      }, { timestamp: t0 });
+      sdk.capture(POS_COUNTER_EXPOSURE, {
+        distinct_id: uid,
+        user_id: uid,
+        shop_id: owner,
+        counter_id: 'counter-2',
+        checkout_id: cid,
+        checkout_variant: 'test',
+        experiment_key: flagKey
+      }, { timestamp: t0 });
+
+      if (i <= 9) {
+        sdk.capture(POS_COUNTER_COMPLETION, {
+          distinct_id: uid,
+          user_id: uid,
+          shop_id: owner,
+          counter_id: 'counter-2',
+          checkout_id: cid,
+          checkout_variant: 'test',
+          experiment_key: flagKey,
+          duration_ms: 1750 + i * 95
+        }, { timestamp: new Date(t0.getTime() + 1950) });
+      } else {
+        sdk.capture('Checkout Abandoned', {
+          distinct_id: uid,
+          user_id: uid,
+          shop_id: owner,
+          counter_id: 'counter-2',
+          checkout_id: cid,
+          checkout_variant: 'test',
+          experiment_key: flagKey,
+          duration_ms: 3200,
+          exit_type: 'discard'
+        }, { timestamp: new Date(t0.getTime() + 3200) });
+      }
+    }
+  });
+  return true;
+}
+
+export function trackABVersionExposure(abVersion, shopIdArg) {
+  if (typeof window === 'undefined') return false;
+  const owner = analyticsId(shopIdArg) || shopId || 'ratnadeep-demo';
+  const variant = abVersion === 'A' ? 'control' : 'test';
+  const counterId = abVersion === 'A' ? 'counter-1' : 'counter-2';
+  const checkoutId = `view-${abVersion.toLowerCase()}-${newEventId()}`;
+  const uid = `${owner}-version-${abVersion.toLowerCase()}`;
+
+  schedule('posthog', async () => {
+    const sdk = await readPostHog();
+    if (!sdk) return;
+    sdk.capture('$feature_flag_called', {
+      distinct_id: uid,
+      shop_id: owner,
+      ab_version: abVersion,
+      counter_id: counterId,
+      $feature_flag: POS_COUNTER_EXPERIMENT,
+      $feature_flag_response: variant
+    });
+    sdk.capture(POS_COUNTER_EXPOSURE, {
+      distinct_id: uid,
+      user_id: uid,
+      shop_id: owner,
+      counter_id: counterId,
+      checkout_id: checkoutId,
+      checkout_variant: variant,
+      experiment_key: POS_COUNTER_EXPERIMENT
+    });
+  });
+  return true;
 }

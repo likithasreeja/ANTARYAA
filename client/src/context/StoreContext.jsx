@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect } from 'react';
 import api from '../api';
 import { trackProductEvent } from '../utils/productAnalytics';
 import { setAnalyticsUser, clearAnalyticsUser } from '../utils/analytics';
+import { trackABVersionExposure } from '../utils/productAnalytics';
 
 const StoreContext = createContext(null);
 
@@ -13,6 +14,31 @@ export function StoreProvider({ children }) {
   const [saleVersion, setSaleVersion] = useState(0);
   const notifySale = () => setSaleVersion(version => version + 1);
   const [language, setLanguage] = useState('en'); // English-only UI
+  const [abVersion, setAbVersionState] = useState(() => {
+    try {
+      const param = new URLSearchParams(window.location.search).get('ab')?.toUpperCase();
+      if (param === 'A' || param === 'B') {
+        localStorage.setItem('antarya_ab_version', param);
+        return param;
+      }
+      const saved = localStorage.getItem('antarya_ab_version');
+      return saved === 'A' ? 'A' : 'B';
+    } catch {
+      return 'B';
+    }
+  });
+
+  const setAbVersion = (nextVersion) => {
+    const normalized = nextVersion === 'A' ? 'A' : 'B';
+    setAbVersionState(normalized);
+    try { localStorage.setItem('antarya_ab_version', normalized); } catch {}
+    trackABVersionExposure(normalized, shop?.id);
+    showToast(
+      normalized === 'A'
+        ? 'Switched to Version A (Basic Reduced Features)'
+        : 'Switched to Version B (Full AI + Express POS)'
+    );
+  };
 
   // Centralized Data Caching for 0ms tab switching
   const [cache, setCache] = useState({
@@ -120,6 +146,8 @@ export function StoreProvider({ children }) {
       isAuthenticated,
       hasCounterAccess,
       maxCounters,
+      abVersion,
+      setAbVersion,
       loading,
       language,
       toggleLanguage,

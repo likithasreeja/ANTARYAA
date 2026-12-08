@@ -5,7 +5,7 @@ import { useState, useEffect } from 'react';
 
 export default function Header() {
   const navigate = useNavigate();
-  const { shop, hasCounterAccess } = useStore();
+  const { shop, hasCounterAccess, abVersion, setAbVersion } = useStore();
   const [timeStr, setTimeStr] = useState('');
 
   useEffect(() => {
@@ -57,8 +57,37 @@ export default function Header() {
         </span>
       </div>
 
-      {/* Right: Quick Action Buttons */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+      {/* Right: A/B Version Switcher & Quick Action Buttons */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{
+          display: 'inline-flex', alignItems: 'center', background: 'rgba(255,255,255,0.06)',
+          border: '1px solid rgba(255,255,255,0.14)', borderRadius: '10px', padding: '3px'
+        }}>
+          <button
+            type="button"
+            onClick={() => setAbVersion('A')}
+            style={{
+              padding: '5px 10px', borderRadius: '7px', border: 'none', cursor: 'pointer',
+              fontSize: '0.75rem', fontWeight: 700,
+              background: abVersion === 'A' ? '#f59e0b' : 'transparent',
+              color: abVersion === 'A' ? '#111827' : 'var(--text-secondary)'
+            }}
+          >
+            Ver A (Basic)
+          </button>
+          <button
+            type="button"
+            onClick={() => setAbVersion('B')}
+            style={{
+              padding: '5px 10px', borderRadius: '7px', border: 'none', cursor: 'pointer',
+              fontSize: '0.75rem', fontWeight: 700,
+              background: abVersion === 'B' ? '#10b981' : 'transparent',
+              color: abVersion === 'B' ? '#052e16' : 'var(--text-secondary)'
+            }}
+          >
+            Ver B (Full)
+          </button>
+        </div>
         <button
           onClick={() => navigate('/add-stock')}
           className="btn btn-secondary btn-sm"

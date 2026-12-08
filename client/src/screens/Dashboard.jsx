@@ -14,7 +14,7 @@ const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { showToast, hasCounterAccess, maxCounters } = useStore();
+  const { showToast, hasCounterAccess, maxCounters, abVersion } = useStore();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [autoSim, setAutoSim] = useState(false);
@@ -137,40 +137,54 @@ export default function Dashboard() {
             <Activity size={16} color="#f59e0b" /> Sync Counter Sale
           </button>
         {hasCounterAccess ? (
-          <>
-          <button
-            onClick={() => handleSimulate(5)}
-            disabled={simulating}
-            style={{ padding: '9px 14px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
-          >
-            <TrendingUp size={16} color="#8b5cf6" /> Sync Rush-Hour Batch
-          </button>
-          <button
-            onClick={() => setAutoSim(!autoSim)}
-            style={{
-              padding: '9px 14px', borderRadius: 10, border: 'none', fontWeight: 700, cursor: 'pointer',
-              background: autoSim ? '#ef4444' : '#10b981', color: '#fff', display: 'flex', alignItems: 'center', gap: 6
-            }}
-          >
-            {autoSim ? <><Pause size={16} /> Pause Live Stream</> : <><Play size={16} /> Live Counter Stream</>}
-          </button>
-          {Array.from({ length: maxCounters }, (_, idx) => idx + 1).map(counterNum => (
+          abVersion === 'A' ? (
             <a
-              key={counterNum}
-              href={`/counter-pos.html?counter=${counterNum}`}
+              href="/counter-pos.html?counter=1"
               target="_blank"
               rel="noreferrer"
               style={{
-                padding: '9px 14px', borderRadius: 10,
-                background: counterNum === 1 ? '#2563eb' : '#4f46e5',
-                color: '#fff', fontWeight: 700, textDecoration: 'none',
-                display: 'flex', alignItems: 'center', gap: 6
+                padding: '9px 14px', borderRadius: 10, background: '#f59e0b', color: '#111827',
+                fontWeight: 700, textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 6
               }}
             >
-              Counter {counterNum} POS <ExternalLink size={15} />
+              Counter 1 POS (Ver A Basic) <ExternalLink size={15} />
             </a>
-          ))}
-          </>
+          ) : (
+            <>
+            <button
+              onClick={() => handleSimulate(5)}
+              disabled={simulating}
+              style={{ padding: '9px 14px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+            >
+              <TrendingUp size={16} color="#8b5cf6" /> Sync Rush-Hour Batch
+            </button>
+            <button
+              onClick={() => setAutoSim(!autoSim)}
+              style={{
+                padding: '9px 14px', borderRadius: 10, border: 'none', fontWeight: 700, cursor: 'pointer',
+                background: autoSim ? '#ef4444' : '#10b981', color: '#fff', display: 'flex', alignItems: 'center', gap: 6
+              }}
+            >
+              {autoSim ? <><Pause size={16} /> Pause Live Stream</> : <><Play size={16} /> Live Counter Stream</>}
+            </button>
+            {Array.from({ length: maxCounters }, (_, idx) => idx + 1).map(counterNum => (
+              <a
+                key={counterNum}
+                href={`/counter-pos.html?counter=${counterNum}`}
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  padding: '9px 14px', borderRadius: 10,
+                  background: counterNum === 1 ? '#2563eb' : '#4f46e5',
+                  color: '#fff', fontWeight: 700, textDecoration: 'none',
+                  display: 'flex', alignItems: 'center', gap: 6
+                }}
+              >
+                Counter {counterNum} POS <ExternalLink size={15} />
+              </a>
+            ))}
+            </>
+          )
         ) : (
           <button
             onClick={() => navigate('/subscription')}
@@ -186,8 +200,8 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* Low Stock Alert Banner — Realistic Warning with Direct Navigation to Inventory */}
-      {lowStockItems.length > 0 && (
+      {/* Low Stock Alert Banner — Realistic Warning with Direct Navigation to Inventory (Version B only) */}
+      {abVersion !== 'A' && lowStockItems.length > 0 && (
         <div style={{
           background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.4)',
           borderRadius: 14, padding: 16, marginBottom: 24
