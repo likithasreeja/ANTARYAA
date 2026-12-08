@@ -55,13 +55,36 @@ Use production only for live metrics. Exclude Analytics Connection Test and rest
 - Build the funnel User Logged In → Dashboard Viewed → Page Viewed filtered to /sale → Bill Generated → Payment Completed. End the paid funnel with a payment event and review Udhaar in a separate breakdown.
 - Review sampled public landing recordings and heatmaps only if the two optional app settings are enabled and the project supports them. Protected routes stay outside this recording scope.
 
-## Checkout experiment
+## Quick Sale experiment
 
-In PostHog create **ANTARYA Quick Sale Checkout Optimization** with key antarya-quick-sale-checkout and variants control and test at 50/50 for eligible authenticated users. Start with the Dev project or a limited eligible cohort. Control keeps the existing two-stage customer chooser. Test combines existing customers and buyer mode into a single selector. Both use the same MongoDB-backed checkout.
+Run the revised checkout under a new PostHog experiment and use fresh exposures. The original experiment contains earlier layouts and may include shops exposed to both variants.
 
-Set Checkout Completed as the primary conversion after experiment exposure. Use Bill Generated per started cart, mean duration_ms on Checkout Completed, Bill Save Failed, and Checkout Abandoned as secondary metrics. Match by checkout_id for attempt-level reports and compare checkout_variant. The app emits PostHog’s feature flag exposure when an assigned owner starts a cart. A missing flag keeps the existing checkout and emits no experiment exposure. Demonstrate both arms with assigned Dev accounts. Wait for adequate traffic before interpreting results. [Create a PostHog experiment](https://posthog.com/docs/experiments/creating-an-experiment)
+1. Create **ANTARYA Quick Sale Customer Selection v2**. Set the flag key to `antarya-quick-sale-checkout-v2` and use `control` and `test` at 50/50 for eligible authenticated shops. Keep each shop on its assigned variant for the run. Check the event payloads in Dev before launching for live shops.
+2. Keep Control on the existing two-stage buyer selection. Test uses one buyer selector and optional search by name or mobile number. Both versions add items directly and use the same validation, prices, payment choices, and invoice API. The former multi-product confirmation step should be evaluated in its own experiment.
+3. In **Inclusion criteria**, choose the custom exposure event `Experiment Exposed`. Filter it to `experiment_key = antarya-quick-sale-checkout-v2` if the editor offers exposure filters. The app emits this event once per assigned cart at the first product addition, with the variant property PostHog uses for custom exposure. A cart started before assignment proceeds with the standard layout and stays out of the experiment. The local preview switch is for layout checks.
+4. Use a funnel with exposure as the first step and `Checkout Completed` as the outcome. If PostHog inserts the exposure step automatically, add the outcome as the next step. Filter the outcome to `experiment_key = antarya-quick-sale-checkout-v2`. Measure the share of exposed shops with at least one saved checkout within the chosen conversion window. Start with a same-day window for a checkout flow and agree on it before launch.
+5. Add median `duration_ms` on `Checkout Completed` as a secondary metric. To diagnose the buyer picker specifically, use median `duration_ms` on `Checkout Buyer Selected` and report the number of recorded selections per arm. This event measures from first interaction with the buyer controls to the first saved-customer choice, so it describes observed selections. Keep completion and abandonment in view for attempts that did not reach a selection. Measure save failures separately. Filter by the same experiment key and date range. Convert milliseconds to seconds for reporting.
+6. In **Analytics Setup**, check whether the current shop has a usable assignment. Then in PostHog **Activity**, inspect an assigned cart for each arm. Exposure and completion should have the same shop identity, `checkout_id`, variant, and experiment key. Compare attempt counts with a separate product analytics report if needed. Check that shop assignments remain stable across reloads before collecting live traffic. Use PostHog's sample-size calculation and interpret the completion rate with its uncertainty.
 
-In Mixpanel, use a Funnel from Experiment Exposed to Checkout Completed with a checkout_variant breakdown. Add Insights on duration_ms and Checkout Abandoned with the same variant breakdown and date window.
+[PostHog experiment setup](https://posthog.com/docs/experiments/creating-an-experiment) · [Custom exposure guidance](https://posthog.com/handbook/engineering/posthog-com/running-experiments) · [Sample size and duration](https://posthog.com/docs/experiments/sample-size-running-time)
+
+## Counter POS pilot for one shop
+
+Use Counter POS in Vite development mode with a PostHog Dev project key. Run equal tasks on both counters and swap the variants in Round 2 while keeping the cashier, device, product, and task fixed. Inspect `POS Checkout Started` and `POS Checkout Completed` in Dev Activity. Use the common `checkout_id` to match attempts and completion, and compare completion counts and median duration by `counter_id`, `checkout_variant`, and `pilot_round`. The pilot compares observed checkout performance in one shop. The Quick Sale experiment measures the effect across independently assigned shops.
+
+## Feature boundaries for the test
+
+| Feature area | What the checkout experiment exercises |
+| --- | --- |
+| Quick Sale | Both arms use the same cart and invoice flow. The buyer picker is the treatment. |
+| Counter POS | Use its Dev-only counter pilot and analyze the paired rounds separately. |
+| Customer records and Udhaar | Verify that the same buyer is linked in both arms and a credit bill updates the correct balance. |
+| Inventory and receipts | Verify that a completed sale deducts stock once and produces one invoice, including after a retry. |
+| Cash, UPI, and Payment Manager | Keep payment methods available in both arms. A QR opening or paid payment alone does not count as a saved checkout. |
+| Onboarding and analytics | Verify the authenticated shop assignment and the PostHog project before testing. |
+| Financial reports, inventory planning, suggestions, assistant features, and subscriptions | These features are outside the treatment. Use their own outcome if running an experiment on any of them. |
+
+For one-shop timing, keep the cashier, task, cart contents, and payment method comparable across both variants. Report the count of attempted and completed tasks alongside timing, and avoid pooling pilot attempts with the independently randomized shop experiment.
 
 ## Verification
 

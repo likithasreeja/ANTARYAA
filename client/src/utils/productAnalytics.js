@@ -1,4 +1,4 @@
-import { analyticsId, analyticsProperties, billingEvents, CHECKOUT_FLAG, EVENT_FIELDS } from './productAnalyticsEvents.js';
+import { analyticsId, analyticsProperties, billingEvents, billingEventTime, CHECKOUT_FLAG, EVENT_FIELDS, loadCheckoutVariant } from './productAnalyticsEvents.js';
 import { isMixpanelTokenConfigured } from './mixpanelConfig.js';
 import { identifyMixpanelUser, initMixpanel, resetMixpanelUser, trackMixpanelEvent } from './mixpanel.js';
 
@@ -13,6 +13,7 @@ export function getProductAnalyticsStatus() {
     PostHog: Boolean(validKey(configValue('VITE_POSTHOG_KEY')))
   };
 }
+const isPosPilotEvent = name => name === 'POS Checkout Started' || name === 'POS Checkout Completed';
 const storageKey = 'antarya-analytics-receipts-' + ENV;
 const recent = new Map();
 const lowStock = new Map();
@@ -20,7 +21,6 @@ let shopId;
 let posthog;
 let posthogVariant;
 let posthogReadyShop;
-let posthogFlagsBound = false;
 let replayAllowed = false;
 let heatmapsAllowed = false;
 const publicLanding = () => window.location.pathname === '/' && !window.location.search && !window.location.hash && !shopId;
@@ -102,9 +102,6 @@ const readPostHog = once(async () => {
       }
       const capture = { event: event.event, uuid: event.uuid, timestamp: event.timestamp };
       if (event.event === '$identify') return { ...capture, properties: core };
-      if (event.event === '$feature_flag_called' && p.$feature_flag === CHECKOUT_FLAG) {
-        return { ...capture, properties: { ...core, $feature_flag: CHECKOUT_FLAG, $feature_flag_response: p.$feature_flag_response } };
-      }
       const nativePageView = event.event === '$pageview';
       const safe = analyticsProperties(nativePageView ? 'Page Viewed' : event.event, p);
       if (!safe) return null;
@@ -118,7 +115,9 @@ const readPostHog = once(async () => {
       for (const key of ['event_id', 'event_timestamp', 'shop_id', 'user_id', 'device_type', 'environment', 'app_name']) {
         if (p[key] !== undefined) core[key] = p[key];
       }
-      if (safe.checkout_variant) core['$feature/' + CHECKOUT_FLAG] = safe.checkout_variant;
+      if (safe.experiment_key === CHECKOUT_FLAG && safe.checkout_variant) {
+        core['$feature/' + CHECKOUT_FLAG] = safe.checkout_variant;
+      }
       return { ...capture, properties: core };
     }
   });
@@ -158,6 +157,8 @@ async function eventUuid(id) {
 
 export function trackProductEvent(name, input, key, observedAt, eventShopId) {
   if (typeof window === 'undefined' || !Object.hasOwn(EVENT_FIELDS, name)) return false;
+  const posPilot = isPosPilotEvent(name);
+  if (posPilot && ENV !== 'development') return false;
   const owner = analyticsId(eventShopId) || shopId;
   if (!remember(name, key && (owner || 'guest') + ':' + key)) return false;
   const safe = analyticsProperties(name, input);
@@ -172,13 +173,15 @@ export function trackProductEvent(name, input, key, observedAt, eventShopId) {
     ...(owner && { shop_id: owner }), environment: ENV, app_name: 'ANTARYA',
     device_type: window.matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'desktop'
   };
-  schedule('mixpanel', async () => {
-    if (initMixpanel()) trackMixpanelEvent(name, { ...event, $insert_id: await uuid, distinct_id: user, time: now.getTime() / 1000 });
-  });
-  schedule('amplitude', async () => {
-    const sdk = await amp();
-    sdk?.track(name, event, { user_id: event.shop_id, device_id: device, insert_id: id, time: now.getTime() });
-  });
+  if (!posPilot) {
+    schedule('mixpanel', async () => {
+      if (initMixpanel()) trackMixpanelEvent(name, { ...event, $insert_id: await uuid, distinct_id: user, time: now.getTime() / 1000 });
+    });
+    schedule('amplitude', async () => {
+      const sdk = await amp();
+      sdk?.track(name, event, { user_id: event.shop_id, device_id: device, insert_id: id, time: now.getTime() });
+    });
+  }
   schedule('posthog', async () => {
     const sdk = await readPostHog();
     if (!sdk) return;
@@ -200,18 +203,16 @@ export function setProductAnalyticsUser(shop) {
   schedule('amplitude', async () => { (await amp())?.setUserId(id); });
   schedule('posthog', async () => {
     const sdk = await readPostHog();
-    if (!sdk) return;
-    if (!posthogFlagsBound) {
-      posthogFlagsBound = true;
-      sdk.onFeatureFlags((_flags, variants, context) => {
-        if (context?.errorsLoading || sdk.get_distinct_id() !== shopId) return;
-        posthogReadyShop = shopId;
-        posthogVariant = variants?.[CHECKOUT_FLAG];
-        notifyCheckoutVariant();
-      });
-    }
-    if (sdk.get_distinct_id() !== id) sdk.identify(id);
-    else sdk.reloadFeatureFlags();
+    if (shopId !== id) return;
+    // identify() runs here in queue order. The flag request is not awaited, so events keep flowing.
+    const settleAssignment = variant => {
+      if (shopId !== id) return;
+      posthogReadyShop = id;
+      posthogVariant = variant;
+      notifyCheckoutVariant();
+    };
+    if (sdk) loadCheckoutVariant(sdk, id).then(settleAssignment, () => settleAssignment(undefined));
+    else settleAssignment(undefined);
   });
 }
 
@@ -253,6 +254,12 @@ export function checkoutExperimentVariant() {
     ? posthogVariant : undefined;
 }
 
+export function checkoutExperimentStatus() {
+  if (!validKey(configValue('VITE_POSTHOG_KEY'))) return 'unconfigured';
+  if (!shopId || posthogReadyShop !== shopId) return 'pending';
+  return checkoutExperimentVariant() || 'unassigned';
+}
+
 const checkoutVariantSubscribers = new Set();
 
 export function subscribeToCheckoutVariant(onChange) {
@@ -265,23 +272,17 @@ function notifyCheckoutVariant() {
 }
 
 export function trackCheckoutExposure(checkoutId, variant) {
-  if (!variant || !shopId) return;
-  trackProductEvent('Experiment Exposed', {
-    checkout_id: checkoutId, checkout_variant: variant, experiment_key: CHECKOUT_FLAG
-  }, checkoutId);
-  schedule('posthog', async () => {
-    const sdk = await readPostHog();
-    sdk?.capture('$feature_flag_called', { $feature_flag: CHECKOUT_FLAG, $feature_flag_response: variant });
-  });
+  if (!shopId || !['control', 'test'].includes(variant) || !analyticsId(checkoutId)) return undefined;
+  const captured = trackProductEvent('Experiment Exposed', {
+    checkout_id: checkoutId, checkout_variant: variant, experiment_key: CHECKOUT_FLAG, surface: 'quick_sale'
+  }, checkoutId, undefined, shopId);
+  return captured ? CHECKOUT_FLAG : undefined;
 }
 
 export function trackSavedBill(bill, context) {
   for (const [name, props] of billingEvents(bill, context)) {
     const key = name === 'Payment Completed' ? (props.payment_id || bill.id) : bill.id;
-    const billTime = Date.parse(bill.createdAt);
-    const observedAt = Number.isFinite(billTime) && name === 'Payment Completed'
-      ? billTime + 1 : bill.createdAt;
-    trackProductEvent(name, props, key, observedAt, bill.shopId);
+    trackProductEvent(name, props, key, billingEventTime(name, bill), bill.shopId);
   }
 }
 

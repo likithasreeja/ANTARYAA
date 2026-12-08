@@ -1,4 +1,4 @@
-export const CHECKOUT_FLAG = 'antarya-quick-sale-checkout';
+export const CHECKOUT_FLAG = 'antarya-quick-sale-checkout-v2';
 
 export const EVENT_FIELDS = {
   'Page Viewed': ['route'],
@@ -29,10 +29,13 @@ export const EVENT_FIELDS = {
   'Revenue Report Viewed': ['surface'],
   'Customer Analytics Viewed': ['surface'],
   'Inventory Report Viewed': ['surface'],
-  'Checkout Completed': ['checkout_id', 'invoice_id', 'checkout_variant', 'duration_ms'],
-  'Checkout Abandoned': ['checkout_id', 'checkout_variant', 'duration_ms', 'exit_type'],
-  'Bill Save Failed': ['checkout_id', 'checkout_variant'],
-  'Experiment Exposed': ['checkout_id', 'checkout_variant', 'experiment_key'],
+  'Checkout Buyer Selected': ['checkout_id', 'checkout_variant', 'experiment_key', 'surface', 'duration_ms'],
+  'Checkout Completed': ['checkout_id', 'invoice_id', 'checkout_variant', 'experiment_key', 'surface', 'duration_ms'],
+  'POS Checkout Started': ['checkout_id', 'counter_id', 'checkout_variant', 'pilot_round'],
+  'POS Checkout Completed': ['checkout_id', 'counter_id', 'checkout_variant', 'pilot_round', 'duration_ms'],
+  'Checkout Abandoned': ['checkout_id', 'checkout_variant', 'experiment_key', 'duration_ms', 'exit_type'],
+  'Bill Save Failed': ['checkout_id', 'checkout_variant', 'experiment_key'],
+  'Experiment Exposed': ['checkout_id', 'checkout_variant', 'experiment_key', 'surface'],
   'Analytics Connection Test': ['surface']
 };
 
@@ -49,6 +52,8 @@ const vocab = {
   segment: segments,
   previous_segment: segments,
   checkout_variant: ['control', 'test'],
+  counter_id: ['counter-1', 'counter-2'],
+  pilot_round: ['round-1', 'round-2'],
   currency: ['INR'],
   experiment_key: [CHECKOUT_FLAG],
   exit_type: ['discard', 'empty_cart', 'navigation'],
@@ -72,11 +77,22 @@ export function analyticsProperties(name, input = {}) {
     if (key === 'route') value = analyticsRoute(value);
     if (key === 'product_category' && value && !vocab[key].includes(value)) value = 'Other';
     if (Object.hasOwn(vocab, key) && vocab[key].includes(value)) result[key] = value;
-    if (key.endsWith('_id') && analyticsId(value)) result[key] = value;
+    if (!Object.hasOwn(vocab, key) && key.endsWith('_id') && analyticsId(value)) result[key] = value;
     if (numberFields.has(key) && Number.isFinite(value) && value >= 0) result[key] = value;
   }
   return result;
 }
+// The shop's checkout variant, read from a flag evaluation requested after the shop is identified.
+// posthog-js also reports an evaluation still in flight for the previous anonymous ID, and that
+// answer belongs to a different identity.
+export async function loadCheckoutVariant(sdk, id) {
+  if (sdk.get_distinct_id() !== id) sdk.identify(id);
+  const reload = await sdk.featureFlags?.reloadFeatureFlagsAsync?.();
+  if (reload?.status !== 'loaded' || sdk.get_distinct_id() !== id) return undefined;
+  const variant = sdk.getFeatureFlag(CHECKOUT_FLAG, { send_event: false });
+  return vocab.checkout_variant.includes(variant) ? variant : undefined;
+}
+
 export const legacyProductEvents = {
   shop_registered: 'User Signed Up',
   login_completed: 'User Logged In',
@@ -106,4 +122,12 @@ export function billingEvents(bill, context = {}) {
     events.push(['Customer Segmented', { ...base, previous_segment: bill.analytics?.previousSegment }]);
   }
   return events;
+}
+
+// Bill facts carry the saved sale's time. Checkout Completed keeps the browser clock that timed its
+// exposure, so a device clock that differs from the API's cannot place completion before exposure.
+export function billingEventTime(name, bill) {
+  if (name === 'Checkout Completed') return undefined;
+  const billTime = Date.parse(bill.createdAt);
+  return Number.isFinite(billTime) && name === 'Payment Completed' ? billTime + 1 : bill.createdAt;
 }

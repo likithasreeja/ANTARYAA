@@ -172,6 +172,14 @@
         <option value="Counter 1">Counter 1 — Ramesh</option>
         <option value="Counter 2">Counter 2 — Sunita</option>
       </select>
+      <label id="pilotControls" hidden>
+        Pilot round
+        <select id="pilotRound">
+          <option value="">Off</option>
+          <option value="round-1">Round 1</option>
+          <option value="round-2">Round 2</option>
+        </select>
+      </label>
       <a id="ownerPortalLink" href="/dashboard" target="_blank" rel="noreferrer" style="color:#60a5fa; font-size:0.85rem; font-weight:700; text-decoration:none;">Owner Portal ↗</a>
     </div>
   </header>
@@ -196,6 +204,16 @@
         </select>
         <button id="quickAddBtn" class="btn-secondary" style="padding:8px 12px;" type="button">Add</button>
       </div>
+      <p id="pilotVariantLabel" class="badge" aria-live="polite" hidden></p>
+      <select id="pilotBuyerType" aria-label="Buyer type" hidden style="width:100%; margin-bottom:8px">
+        <option value="walk-in">Walk-in</option>
+        <option value="new">New customer</option>
+        <option value="existing">Existing customer</option>
+      </select>
+      <select id="pilotBuyer" aria-label="Select buyer" hidden style="width:100%; margin-bottom:8px">
+        <option value="walk-in">Walk-in</option>
+        <option value="new">New customer</option>
+      </select>
       <select id="existingCustomer" aria-label="Existing customer" hidden style="width:100%; margin-bottom:8px">
         <option value="">Enter customer details or bill a walk-in</option>
       </select>
@@ -274,6 +292,7 @@
     let cart = {};
     let billing = false;
     let checkoutAttempt = null;
+    let pilotCheckout = null;
     let lastCompletedSale = null;
     let mediaStream = null;
     let scanTimer = null;
@@ -290,6 +309,87 @@
     const existingCustomer = document.getElementById('existingCustomer');
     const buyerFields = ['customerName', 'customerPhone', 'customerCity'].map(id => document.getElementById(id));
 
+    const pilotEnabled = import.meta.env?.DEV === true;
+    const pilotRound = document.getElementById('pilotRound');
+    const pilotVariantLabel = document.getElementById('pilotVariantLabel');
+    const pilotBuyerType = document.getElementById('pilotBuyerType');
+    const pilotBuyer = document.getElementById('pilotBuyer');
+    const customerHelp = document.getElementById('customerHelp');
+    document.getElementById('pilotControls').hidden = !pilotEnabled;
+
+    function getPilotAssignment() {
+      if (!pilotEnabled || !pilotRound.value) return null;
+      const firstCounter = counterSelect.value === 'Counter 1';
+      const control = firstCounter === (pilotRound.value === 'round-1');
+      return {
+        counter_id: firstCounter ? 'counter-1' : 'counter-2',
+        pilot_round: pilotRound.value,
+        checkout_variant: control ? 'control' : 'test',
+      };
+    }
+
+    function getBuyerMode(assignment) {
+      if (!assignment) return null;
+      if (assignment.checkout_variant === 'control') return pilotBuyerType.value;
+      return pilotBuyer.value.startsWith('customer:') ? 'existing' : pilotBuyer.value;
+    }
+
+    function renderBuyer() {
+      const assignment = getPilotAssignment();
+      const mode = getBuyerMode(assignment);
+      const control = assignment?.checkout_variant === 'control';
+      pilotVariantLabel.hidden = !assignment;
+      pilotVariantLabel.textContent = assignment
+        ? (control ? 'Version A / Control' : 'Version B / Test')
+        : '';
+      pilotBuyerType.hidden = !control;
+      pilotBuyer.hidden = assignment?.checkout_variant !== 'test';
+      existingCustomer.hidden = assignment ? !(control && mode === 'existing') : existingCustomer.options.length < 2;
+      existingCustomer.options[0].text = assignment
+        ? 'Select an existing customer'
+        : 'Enter customer details or bill a walk-in';
+      customerHelp.hidden = Boolean(assignment && mode !== 'new');
+      buyerFields.forEach(field => {
+        field.hidden = Boolean(assignment && mode !== 'new');
+        field.disabled = !assignment && Boolean(existingCustomer.value);
+      });
+    }
+
+    function resetPilotBuyer() {
+      pilotBuyerType.value = 'walk-in';
+      pilotBuyer.value = 'walk-in';
+      existingCustomer.value = '';
+      buyerFields.forEach(field => { field.value = ''; });
+      renderBuyer();
+    }
+
+    async function getTelemetryShop(token) {
+      if (!token) return null;
+      const events = await loadTelemetry();
+      if (!events) return null;
+      const response = await fetch(API_BASE.slice(0, -5) + '/auth/me', {
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      if (!response.ok) return null;
+      const shop = await response.json();
+      return shop?.id ? { events, shop } : null;
+    }
+
+    function startPilotCheckout() {
+      const assignment = getPilotAssignment();
+      if (!assignment) return null;
+      const startedAt = performance.now();
+      const observedAt = new Date().toISOString();
+      const checkoutId = crypto.randomUUID?.() || crypto.getRandomValues(new Uint32Array(4)).join('-');
+      const properties = { ...assignment, checkout_id: checkoutId };
+      const token = localStorage.getItem('antarya_token');
+      const telemetryShop = getTelemetryShop(token).then(result => {
+        result?.events.trackProductEvent('POS Checkout Started', properties, checkoutId, observedAt, result.shop.id);
+        return result;
+      }).catch(() => null);
+      return { checkoutId, properties, startedAt, telemetryShop };
+    }
+
     async function loadCustomers() {
       const token = standalone ? null : localStorage.getItem('antarya_token');
       if (!token) return;
@@ -299,20 +399,30 @@
         });
         if (!response.ok) return;
         const customers = await response.json();
+        const selectedCustomer = existingCustomer.value;
+        const selectedBuyer = pilotBuyer.value;
         existingCustomer.length = 1;
+        pilotBuyer.length = 2;
         for (const customer of customers) {
           const label = [customer.name, customer.phone].filter(Boolean).join(' · ');
           existingCustomer.add(new Option(label, customer.id));
+          pilotBuyer.add(new Option(label, 'customer:' + customer.id));
         }
-        existingCustomer.hidden = !customers.length;
+        existingCustomer.value = selectedCustomer;
+        if (existingCustomer.selectedIndex < 0) existingCustomer.value = '';
+        pilotBuyer.value = selectedBuyer;
+        if (pilotBuyer.selectedIndex < 0) pilotBuyer.value = 'walk-in';
+        renderBuyer();
       } catch (error) {
         console.error('Could not load counter customers', error);
       }
     }
 
-    existingCustomer.addEventListener('change', () => {
-      buyerFields.forEach(field => { field.disabled = Boolean(existingCustomer.value); });
-    });
+    existingCustomer.addEventListener('change', renderBuyer);
+    pilotBuyerType.addEventListener('change', renderBuyer);
+    pilotBuyer.addEventListener('change', renderBuyer);
+    pilotRound.addEventListener('change', resetPilotBuyer);
+    renderBuyer();
     const scannerModal = document.getElementById('scannerModal');
     const scannerVideo = document.getElementById('scannerVideo');
     const scannerStatus = document.getElementById('scannerStatus');
@@ -453,6 +563,7 @@
 
     counterSelect.addEventListener('change', () => {
       activeCounterLabel.textContent = counterSelect.value;
+      if (getPilotAssignment()) resetPilotBuyer();
     });
 
     async function loadProducts() {
@@ -503,6 +614,9 @@
         showToast(`Only ${p.quantity} left in stock for ${p.name}`, true);
         return;
       }
+      if (!billing && !checkoutAttempt?.syncRequired && !Object.keys(cart).length) {
+        pilotCheckout = startPilotCheckout();
+      }
       cart[productId] = { product: p, qty: current + 1 };
       renderCart();
     };
@@ -517,7 +631,11 @@
 
     function renderCart() {
       const entries = Object.values(cart);
+      const locked = billing || entries.length > 0 || Boolean(checkoutAttempt?.syncRequired);
+      pilotRound.disabled = locked;
+      counterSelect.disabled = Boolean(getPilotAssignment() && locked);
       if (entries.length === 0) {
+        if (!locked) pilotCheckout = null;
         cartEl.innerHTML = '<div style="color:var(--muted); font-size:0.85rem; text-align:center; padding:20px 0;">Click any grocery item on the left to add to bill</div>';
         totalEl.textContent = '₹0';
         billBtn.disabled = billing || !checkoutAttempt?.syncRequired;
@@ -553,10 +671,22 @@
         showToast('Sign in to the Owner Portal before billing.', true);
         return;
       }
-      const customerId = existingCustomer.value;
-      const [customerName, customerPhone, customerCity] = buyerFields.map(field => field.value.trim());
+      const assignment = getPilotAssignment();
+      const buyerMode = getBuyerMode(assignment);
+      let customerId = existingCustomer.value;
+      if (assignment?.checkout_variant === 'test') {
+        customerId = buyerMode === 'existing' ? pilotBuyer.value.slice('customer:'.length) : '';
+      } else if (assignment && buyerMode !== 'existing') {
+        customerId = '';
+      }
+      const [customerName, customerPhone, customerCity] = buyerFields.map(field =>
+        !assignment || buyerMode === 'new' ? field.value.trim() : '');
+      if (!checkoutAttempt?.syncRequired && buyerMode === 'existing' && !customerId) {
+        showToast('Select an existing customer.', true);
+        return;
+      }
       const paymentMode = document.getElementById('paymentMode').value;
-      if (!checkoutAttempt?.syncRequired && !customerId && (customerName || customerPhone || customerCity || paymentMode === 'Udhaar')
+      if (!checkoutAttempt?.syncRequired && !customerId && (buyerMode === 'new' || customerName || customerPhone || customerCity || paymentMode === 'Udhaar')
         && (!customerName || !/^(?:(?:\+?91)|0)?\d{10}$/.test(customerPhone.replace(/[\s().-]/g, '')))) {
         showToast('Select a customer or enter a name and valid 10-digit mobile number.', true);
         return;
@@ -591,25 +721,30 @@
         if (!res.ok) throw new Error(data.error || 'Billing failed');
         const billNumber = data.account?.invoiceNumber || data.sale.id;
         if (token && data.account?.synced && data.account.invoiceId) {
-          void loadTelemetry().then(async events => {
-            if (!events) return;
-            try {
-              const response = await fetch(API_BASE.replace(/\/live$/, '') + '/auth/me', {
-                headers: { Authorization: 'Bearer ' + token }
-              });
-              if (!response.ok) return;
-              events.setProductAnalyticsUser(await response.json());
-              events.trackSavedBill({
-                id: data.account.invoiceId, createdAt: data.sale.created_at, total: Number(data.sale.total_amount),
-                paymentType: String(data.sale.payment_mode).toLowerCase(),
-                customerId: data.account.customerId, analytics: data.account.analytics,
-                isDemo: data.account.isDemo
-              }, { surface: 'counter_pos' });
-            } catch { /* billing already succeeded */ }
-          });
+          const completedPilot = pilotCheckout;
+          const duration = completedPilot ? Math.round(performance.now() - completedPilot.startedAt) : null;
+          const observedAt = new Date().toISOString();
+          const telemetryShop = completedPilot?.telemetryShop || getTelemetryShop(token);
+          void telemetryShop.then(result => {
+            if (!result) return;
+            const { events, shop } = result;
+            if (completedPilot) {
+              events.trackProductEvent('POS Checkout Completed', {
+                ...completedPilot.properties, duration_ms: duration
+              }, completedPilot.checkoutId, observedAt, shop.id);
+            }
+            events.setProductAnalyticsUser(shop);
+            events.trackSavedBill({
+              id: data.account.invoiceId, createdAt: data.sale.created_at, total: Number(data.sale.total_amount),
+              paymentType: String(data.sale.payment_mode).toLowerCase(),
+              customerId: data.account.customerId, analytics: data.account.analytics,
+              isDemo: data.account.isDemo
+            }, { surface: 'counter_pos' });
+          }).catch(() => {});
         }
         lastCompletedSale = { ...data.sale, invoiceNumber: billNumber, customer_name: data.account?.customerName || data.sale.customer_name };
         checkoutAttempt = null;
+        pilotCheckout = null;
         const accountNote = !data.account ? ''
           : !data.account.synced ? `⚠️ ${data.account.reason}.`
           : data.account.customerName ? `Saved ${data.account.customerName} to Customers CRM.`
@@ -621,8 +756,7 @@
         downloadDocBtn.textContent = `📄 Download Bill #${billNumber} (.doc)`;
         downloadOrderDoc(lastCompletedSale);
         cart = {};
-        existingCustomer.value = '';
-        buyerFields.forEach(field => { field.value = ''; field.disabled = false; });
+        resetPilotBuyer();
         void loadCustomers();
         renderCart();
         await loadProducts();

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useSyncExternalStore } from 'react';
 import { useStore } from '../context/StoreContext';
 import { 
   Activity, ShieldCheck, CheckCircle2, AlertCircle, ArrowLeft, 
@@ -8,7 +8,7 @@ import {
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { getGAStatus, subscribeToEvents, TRACKED_EVENTS_CATALOG, trackEvent } from '../utils/analytics';
-import { getProductAnalyticsStatus } from '../utils/productAnalytics';
+import { checkoutExperimentStatus, getProductAnalyticsStatus, subscribeToCheckoutVariant } from '../utils/productAnalytics';
 import { getMixpanelStatus } from '../utils/mixpanel';
 import { EVENT_FIELDS } from '../utils/productAnalyticsEvents';
 
@@ -23,6 +23,14 @@ export default function AnalyticsSetup() {
   const [copiedMixpanel, setCopiedMixpanel] = useState(false);
   const [filterEvent, setFilterEvent] = useState('all');
   const productAnalyticsStatus = getProductAnalyticsStatus();
+  const checkoutStatus = useSyncExternalStore(subscribeToCheckoutVariant, checkoutExperimentStatus);
+  const checkoutStatusLabel = {
+    unconfigured: 'PostHog project key needed',
+    pending: 'Waiting for shop assignment',
+    unassigned: 'No usable assignment for this shop',
+    control: 'Assigned to A (control)',
+    test: 'Assigned to B (test)'
+  }[checkoutStatus];
 
   useEffect(() => {
     // Subscribe to live events stream
@@ -76,6 +84,7 @@ export default function AnalyticsSetup() {
       
       <section className="card" style={{ padding: 16, marginBottom: 16 }}>
         <h2 style={{ marginTop: 0 }}>Product analytics</h2>
+        <p>Quick Sale experiment assignment: {checkoutStatusLabel}</p>
         <ul style={{ paddingLeft: 18 }}>
           {Object.entries(productAnalyticsStatus).map(([provider, configured]) => (
             <li key={provider}>{provider} · {configured ? 'Configured' : 'Project key needed'}</li>
