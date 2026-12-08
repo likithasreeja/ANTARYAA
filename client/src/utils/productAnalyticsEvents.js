@@ -1,4 +1,14 @@
 export const CHECKOUT_FLAG = 'antarya-quick-sale-checkout-v2';
+export const POS_COUNTER_EXPERIMENT = 'antarya-counter-pos-stable-v1';
+export const POS_COUNTER_GROUP = 'pos_counter';
+export const POS_COUNTER_IDS = ['counter-1', 'counter-2'];
+export const POS_COUNTER_EXPOSURE = 'POS Counter Experiment Exposed';
+export const POS_COUNTER_COMPLETION = 'POS Counter Experiment Completed';
+
+export function posCounterGroupKey(shopId, counterId) {
+  if (!analyticsId(shopId) || !POS_COUNTER_IDS.includes(counterId)) return undefined;
+  return shopId + ':' + counterId;
+}
 
 export const EVENT_FIELDS = {
   'Page Viewed': ['route'],
@@ -33,6 +43,8 @@ export const EVENT_FIELDS = {
   'Checkout Completed': ['checkout_id', 'invoice_id', 'checkout_variant', 'experiment_key', 'surface', 'duration_ms'],
   'POS Checkout Started': ['checkout_id', 'counter_id', 'checkout_variant', 'pilot_round'],
   'POS Checkout Completed': ['checkout_id', 'counter_id', 'checkout_variant', 'pilot_round', 'duration_ms'],
+  [POS_COUNTER_EXPOSURE]: ['checkout_id', 'counter_id', 'checkout_variant', 'experiment_key'],
+  [POS_COUNTER_COMPLETION]: ['checkout_id', 'counter_id', 'checkout_variant', 'experiment_key', 'duration_ms'],
   'Checkout Abandoned': ['checkout_id', 'checkout_variant', 'experiment_key', 'duration_ms', 'exit_type'],
   'Bill Save Failed': ['checkout_id', 'checkout_variant', 'experiment_key'],
   'Experiment Exposed': ['checkout_id', 'checkout_variant', 'experiment_key', 'surface'],
@@ -52,10 +64,10 @@ const vocab = {
   segment: segments,
   previous_segment: segments,
   checkout_variant: ['control', 'test'],
-  counter_id: ['counter-1', 'counter-2'],
+  counter_id: POS_COUNTER_IDS,
   pilot_round: ['round-1', 'round-2'],
   currency: ['INR'],
-  experiment_key: [CHECKOUT_FLAG],
+  experiment_key: [CHECKOUT_FLAG, POS_COUNTER_EXPERIMENT],
   exit_type: ['discard', 'empty_cart', 'navigation'],
   surface: ['quick_sale', 'counter_pos', 'catalog', 'stock', 'dashboard', 'customers', 'payments', 'reports', 'analytics_setup', 'manual'],
   product_category: ['General', 'Staples', 'Grocery', 'Grains', 'Dairy', 'Snacks', 'Beverages', 'Personal Care', 'Household', 'Produce', 'Essentials', 'Frozen', 'Bakery', 'Other']

@@ -1,4 +1,8 @@
-import { analyticsId, analyticsProperties, billingEvents, billingEventTime, CHECKOUT_FLAG, EVENT_FIELDS, loadCheckoutVariant } from './productAnalyticsEvents.js';
+import {
+  analyticsId, analyticsProperties, billingEvents, billingEventTime, CHECKOUT_FLAG, EVENT_FIELDS,
+  loadCheckoutVariant, POS_COUNTER_COMPLETION, POS_COUNTER_EXPERIMENT, POS_COUNTER_EXPOSURE,
+  POS_COUNTER_GROUP, POS_COUNTER_IDS, posCounterGroupKey
+} from './productAnalyticsEvents.js';
 import { isMixpanelTokenConfigured } from './mixpanelConfig.js';
 import { identifyMixpanelUser, initMixpanel, resetMixpanelUser, trackMixpanelEvent } from './mixpanel.js';
 
@@ -14,6 +18,7 @@ export function getProductAnalyticsStatus() {
   };
 }
 const isPosPilotEvent = name => name === 'POS Checkout Started' || name === 'POS Checkout Completed';
+const isPosCounterExperimentEvent = name => name === POS_COUNTER_EXPOSURE || name === POS_COUNTER_COMPLETION;
 const storageKey = 'antarya-analytics-receipts-' + ENV;
 const recent = new Map();
 const lowStock = new Map();
@@ -102,6 +107,14 @@ const readPostHog = once(async () => {
       }
       const capture = { event: event.event, uuid: event.uuid, timestamp: event.timestamp };
       if (event.event === '$identify') return { ...capture, properties: core };
+      if (event.event === '$groupidentify') {
+        const groupKey = posCounterGroupKey(p.shop_id, p.counter_id);
+        if (!groupKey || p.$group_type !== POS_COUNTER_GROUP) return null;
+        return { ...capture, properties: {
+          ...core, distinct_id: p.shop_id, $group_type: POS_COUNTER_GROUP, $group_key: groupKey,
+          $group_set: { name: p.counter_id }
+        } };
+      }
       const nativePageView = event.event === '$pageview';
       const safe = analyticsProperties(nativePageView ? 'Page Viewed' : event.event, p);
       if (!safe) return null;
@@ -115,7 +128,12 @@ const readPostHog = once(async () => {
       for (const key of ['event_id', 'event_timestamp', 'shop_id', 'user_id', 'device_type', 'environment', 'app_name']) {
         if (p[key] !== undefined) core[key] = p[key];
       }
-      if (safe.experiment_key === CHECKOUT_FLAG && safe.checkout_variant) {
+      if (isPosCounterExperimentEvent(event.event)) {
+        const groupKey = posCounterGroupKey(p.shop_id, safe.counter_id);
+        if (!groupKey || !safe.checkout_variant || !safe.checkout_id) return null;
+        core.$groups = { [POS_COUNTER_GROUP]: groupKey };
+        core['$feature/' + POS_COUNTER_EXPERIMENT] = safe.checkout_variant;
+      } else if (safe.experiment_key === CHECKOUT_FLAG && safe.checkout_variant) {
         core['$feature/' + CHECKOUT_FLAG] = safe.checkout_variant;
       }
       return { ...capture, properties: core };
@@ -155,13 +173,35 @@ async function eventUuid(id) {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
+export function registerPosExperimentCounters(owner) {
+  if (!analyticsId(owner)) return;
+  schedule('posthog', async () => {
+    const sdk = await readPostHog();
+    if (!sdk) return;
+    for (const counterId of POS_COUNTER_IDS) {
+      const groupKey = posCounterGroupKey(owner, counterId);
+      if (!remember('POS Counter Group', groupKey)) continue;
+      sdk.capture('$groupidentify', {
+        shop_id: owner, counter_id: counterId, $group_type: POS_COUNTER_GROUP, $group_key: groupKey,
+        $group_set: { name: counterId }
+      });
+    }
+  });
+}
+
 export function trackProductEvent(name, input, key, observedAt, eventShopId) {
   if (typeof window === 'undefined' || !Object.hasOwn(EVENT_FIELDS, name)) return false;
-  const posPilot = isPosPilotEvent(name);
-  if (posPilot && !analyticsId(eventShopId)) return false;
+  const posCounterExperiment = isPosCounterExperimentEvent(name);
+  const posthogOnly = posCounterExperiment || isPosPilotEvent(name);
+  if (posthogOnly && !analyticsId(eventShopId)) return false;
   const owner = analyticsId(eventShopId) || shopId;
-  if (!remember(name, key && (owner || 'guest') + ':' + key)) return false;
   const safe = analyticsProperties(name, input);
+  if (posCounterExperiment) {
+    if (!posCounterGroupKey(owner, safe.counter_id) || !safe.checkout_variant || !safe.checkout_id) return false;
+    safe.experiment_key = POS_COUNTER_EXPERIMENT;
+  }
+  if (!remember(name, key && (owner || 'guest') + ':' + key)) return false;
+  if (posCounterExperiment) registerPosExperimentCounters(owner);
   const user = owner || identity();
   const device = (guestId ??= safeGuestId());
   const parsed = observedAt ? new Date(observedAt) : null;
@@ -173,7 +213,7 @@ export function trackProductEvent(name, input, key, observedAt, eventShopId) {
     ...(owner && { shop_id: owner }), environment: ENV, app_name: 'ANTARYA',
     device_type: window.matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'desktop'
   };
-  if (!posPilot) {
+  if (!posthogOnly) {
     schedule('mixpanel', async () => {
       if (initMixpanel()) trackMixpanelEvent(name, { ...event, $insert_id: await uuid, distinct_id: user, time: now.getTime() / 1000 });
     });

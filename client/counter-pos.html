@@ -178,6 +178,7 @@
           <option value="">Off</option>
           <option value="round-1">Round 1</option>
           <option value="round-2">Round 2</option>
+          <option value="fixed">Fixed A/B experiment</option>
         </select>
       </label>
       <a id="ownerPortalLink" href="/dashboard" target="_blank" rel="noreferrer" style="color:#60a5fa; font-size:0.85rem; font-weight:700; text-decoration:none;">Owner Portal ↗</a>
@@ -321,7 +322,8 @@
     function getPilotAssignment() {
       if (!pilotEnabled || !pilotRound.value) return null;
       const firstCounter = counterSelect.value === 'Counter 1';
-      const control = firstCounter === (pilotRound.value === 'round-1');
+      const normalOrder = pilotRound.value !== 'round-2';
+      const control = firstCounter === normalOrder;
       return {
         counter_id: firstCounter ? 'counter-1' : 'counter-2',
         pilot_round: pilotRound.value,
@@ -384,11 +386,14 @@
       const checkoutId = crypto.randomUUID?.() || crypto.getRandomValues(new Uint32Array(4)).join('-');
       const properties = { ...assignment, checkout_id: checkoutId };
       const token = localStorage.getItem('antarya_token');
+      const fixed = assignment.pilot_round === 'fixed';
+      const exposureEvent = fixed ? 'POS Counter Experiment Exposed' : 'POS Checkout Started';
+      const completionEvent = fixed ? 'POS Counter Experiment Completed' : 'POS Checkout Completed';
       const telemetryShop = getTelemetryShop(token).then(result => {
-        result?.events.trackProductEvent('POS Checkout Started', properties, checkoutId, observedAt, result.shop.id);
+        result?.events.trackProductEvent(exposureEvent, properties, checkoutId, observedAt, result.shop.id);
         return result;
       }).catch(() => null);
-      return { checkoutId, properties, startedAt, telemetryShop };
+      return { checkoutId, properties, startedAt, telemetryShop, completionEvent };
     }
 
     async function loadCustomers() {
@@ -424,7 +429,15 @@
     existingCustomer.addEventListener('change', renderBuyer);
     pilotBuyerType.addEventListener('change', renderBuyer);
     pilotBuyer.addEventListener('change', renderBuyer);
-    pilotRound.addEventListener('change', resetPilotBuyer);
+    pilotRound.addEventListener('change', () => {
+      resetPilotBuyer();
+      if (getPilotAssignment()?.pilot_round === 'fixed') {
+        const token = localStorage.getItem('antarya_token');
+        void getTelemetryShop(token).then(result => {
+          result?.events.registerPosExperimentCounters(result.shop.id);
+        }).catch(() => {});
+      }
+    });
     renderBuyer();
     const scannerModal = document.getElementById('scannerModal');
     const scannerVideo = document.getElementById('scannerVideo');
@@ -732,7 +745,7 @@
             if (!result) return;
             const { events, shop } = result;
             if (completedPilot) {
-              events.trackProductEvent('POS Checkout Completed', {
+              events.trackProductEvent(completedPilot.completionEvent, {
                 ...completedPilot.properties, duration_ms: duration
               }, completedPilot.checkoutId, observedAt, shop.id);
             }

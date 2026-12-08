@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analyticsProperties, billingEvents, billingEventTime, CHECKOUT_FLAG, loadCheckoutVariant } from './productAnalyticsEvents.js';
+import { analyticsProperties, billingEvents, billingEventTime, CHECKOUT_FLAG, loadCheckoutVariant,
+  POS_COUNTER_COMPLETION, POS_COUNTER_EXPERIMENT, POS_COUNTER_EXPOSURE, posCounterGroupKey } from './productAnalyticsEvents.js';
 
 // Mirrors posthog-js: flag answers land in shared storage, and reloadFeatureFlagsAsync settles only
 // for an evaluation requested after the call.
@@ -66,6 +67,21 @@ test('buyer selection is timed with the experiment context and no customer infor
     checkout_id: 'checkout-1', checkout_variant: 'test', experiment_key: CHECKOUT_FLAG,
     surface: 'quick_sale', duration_ms: 800, customer_id: 'CUST-1', search: '5550001001'
   }), { checkout_id: 'checkout-1', checkout_variant: 'test', experiment_key: CHECKOUT_FLAG, surface: 'quick_sale', duration_ms: 800 });
+});
+
+test('fixed POS experiment separates counters by shop and keeps pilot fields out of the exposure', () => {
+  assert.equal(posCounterGroupKey('shop-1', 'counter-1'), 'shop-1:counter-1');
+  assert.equal(posCounterGroupKey('shop-1', 'counter-2'), 'shop-1:counter-2');
+  assert.notEqual(posCounterGroupKey('shop-1', 'counter-1'), posCounterGroupKey('shop-2', 'counter-1'));
+  assert.equal(posCounterGroupKey('shop-1', 'counter-3'), undefined);
+  assert.equal(posCounterGroupKey('owner@example.com', 'counter-1'), undefined);
+  const fields = { checkout_id: 'pos-1', counter_id: 'counter-2', checkout_variant: 'test',
+    experiment_key: POS_COUNTER_EXPERIMENT };
+  assert.deepEqual(analyticsProperties(POS_COUNTER_EXPOSURE, {
+    ...fields, pilot_round: 'round-2', customer_id: 'cust-1'
+  }), fields);
+  assert.deepEqual(analyticsProperties(POS_COUNTER_COMPLETION, { ...fields, duration_ms: 700 }),
+    { ...fields, duration_ms: 700 });
 });
 
 test('the checkout variant comes from an evaluation requested for the signed-in shop', async () => {

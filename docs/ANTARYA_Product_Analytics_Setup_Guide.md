@@ -72,6 +72,19 @@ Run the revised checkout under a new PostHog experiment and use fresh exposures.
 
 Open Counter POS from an authenticated Owner Portal session on Vercel or in a local Vite session. The pilot starts Off. Select a round to opt in. The hosted pilot sends events to the production PostHog project, while local Vite uses the PostHog Dev project. Run equal tasks on both counters and swap the variants in Round 2 while keeping the cashier, device, product, and task fixed. Inspect `POS Checkout Started` and `POS Checkout Completed` in the corresponding PostHog project's Activity. Use the common `checkout_id` to match attempts and completion, and compare completion counts and median duration by `counter_id`, `checkout_variant`, and `pilot_round`. The pilot compares observed checkout performance in one shop. The Quick Sale experiment measures the effect across independently assigned shops.
 
+## Fixed Counter POS experiment demonstration
+
+On the signed-in Counter POS page, choose **Fixed A/B experiment** from **Pilot round**. Counter 1 always shows A and Counter 2 always shows B. Selecting this mode registers the two counters as shop-scoped `pos_counter` groups in PostHog without saving a bill. Run one labeled test bill per counter in the target PostHog project so the two event names are available in its event picker.
+
+1. Create an experiment with the key `antarya-counter-pos-stable-v1` and variants `control` and `test`. On **Variant rollout**, choose **pos_counter** as the participant type. Verify the project supports PostHog Group Analytics and that the group appeared before launching.
+2. Choose **Custom event ? POS Counter Experiment Exposed** for exposure. ANTARYA assigns the variants and sends the PostHog variant property and counter group on each exposure. The experiment's 50/50 setting describes the two fixed groups in this demo.
+3. Use **POS Counter Experiment Completed** as the funnel's final event. For speed, use **Percentile ? POS Counter Experiment Completed ? duration_ms ? P50**. Keep multiple variants excluded and include test accounts only for the demo.
+4. Launch, then start fresh bills in **Fixed A/B experiment** mode on each counter. In Activity, check that exposure and completion have the same `checkout_id` and the same `pos_counter` group. The exposure should carry `$feature/antarya-counter-pos-stable-v1` as `control` or `test`.
+
+With one counter per arm, this demonstrates the experiment wiring. The fixed counter differences can affect checkout time, and the experiment has too few independent groups to establish a winner. For a comparison within each counter, run the crossover pilot using Round 1 and Round 2.
+
+[PostHog group analytics](https://posthog.com/docs/product-analytics/group-analytics) ? [Custom experiment exposure](https://posthog.com/docs/experiments/exposures#setting-up-custom-exposure)
+
 ## Feature boundaries for the test
 
 | Feature area | What the checkout experiment exercises |
