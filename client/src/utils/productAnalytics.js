@@ -158,7 +158,7 @@ async function eventUuid(id) {
 export function trackProductEvent(name, input, key, observedAt, eventShopId) {
   if (typeof window === 'undefined' || !Object.hasOwn(EVENT_FIELDS, name)) return false;
   const posPilot = isPosPilotEvent(name);
-  if (posPilot && ENV !== 'development') return false;
+  if (posPilot && !analyticsId(eventShopId)) return false;
   const owner = analyticsId(eventShopId) || shopId;
   if (!remember(name, key && (owner || 'guest') + ':' + key)) return false;
   const safe = analyticsProperties(name, input);

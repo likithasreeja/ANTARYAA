@@ -70,14 +70,14 @@ Run the revised checkout under a new PostHog experiment and use fresh exposures.
 
 ## Counter POS pilot for one shop
 
-Use Counter POS in Vite development mode with a PostHog Dev project key. Run equal tasks on both counters and swap the variants in Round 2 while keeping the cashier, device, product, and task fixed. Inspect `POS Checkout Started` and `POS Checkout Completed` in Dev Activity. Use the common `checkout_id` to match attempts and completion, and compare completion counts and median duration by `counter_id`, `checkout_variant`, and `pilot_round`. The pilot compares observed checkout performance in one shop. The Quick Sale experiment measures the effect across independently assigned shops.
+Open Counter POS from an authenticated Owner Portal session on Vercel or in a local Vite session. The pilot starts Off. Select a round to opt in. The hosted pilot sends events to the production PostHog project, while local Vite uses the PostHog Dev project. Run equal tasks on both counters and swap the variants in Round 2 while keeping the cashier, device, product, and task fixed. Inspect `POS Checkout Started` and `POS Checkout Completed` in the corresponding PostHog project's Activity. Use the common `checkout_id` to match attempts and completion, and compare completion counts and median duration by `counter_id`, `checkout_variant`, and `pilot_round`. The pilot compares observed checkout performance in one shop. The Quick Sale experiment measures the effect across independently assigned shops.
 
 ## Feature boundaries for the test
 
 | Feature area | What the checkout experiment exercises |
 | --- | --- |
 | Quick Sale | Both arms use the same cart and invoice flow. The buyer picker is the treatment. |
-| Counter POS | Use its Dev-only counter pilot and analyze the paired rounds separately. |
+| Counter POS | Use its opt-in counter pilot and analyze the paired rounds separately. |
 | Customer records and Udhaar | Verify that the same buyer is linked in both arms and a credit bill updates the correct balance. |
 | Inventory and receipts | Verify that a completed sale deducts stock once and produces one invoice, including after a retry. |
 | Cash, UPI, and Payment Manager | Keep payment methods available in both arms. A QR opening or paid payment alone does not count as a saved checkout. |

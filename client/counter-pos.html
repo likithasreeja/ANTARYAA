@@ -309,13 +309,14 @@
     const existingCustomer = document.getElementById('existingCustomer');
     const buyerFields = ['customerName', 'customerPhone', 'customerCity'].map(id => document.getElementById(id));
 
-    const pilotEnabled = import.meta.env?.DEV === true;
+    let pilotEnabled = import.meta.env?.DEV === true;
+    const pilotControls = document.getElementById('pilotControls');
     const pilotRound = document.getElementById('pilotRound');
     const pilotVariantLabel = document.getElementById('pilotVariantLabel');
     const pilotBuyerType = document.getElementById('pilotBuyerType');
     const pilotBuyer = document.getElementById('pilotBuyer');
     const customerHelp = document.getElementById('customerHelp');
-    document.getElementById('pilotControls').hidden = !pilotEnabled;
+    pilotControls.hidden = !pilotEnabled;
 
     function getPilotAssignment() {
       if (!pilotEnabled || !pilotRound.value) return null;
@@ -399,6 +400,8 @@
         });
         if (!response.ok) return;
         const customers = await response.json();
+        pilotEnabled = true;
+        pilotControls.hidden = false;
         const selectedCustomer = existingCustomer.value;
         const selectedBuyer = pilotBuyer.value;
         existingCustomer.length = 1;
