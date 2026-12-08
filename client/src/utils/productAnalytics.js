@@ -419,120 +419,127 @@ export function trackInventoryLevels(products, surface) {
 
 export function trackABExperimentBatch(shopIdArg) {
   if (typeof window === 'undefined') return false;
+  const key = configValue('VITE_POSTHOG_KEY');
+  if (!validKey(key)) return false;
+  const host = configValue('VITE_POSTHOG_HOST') || 'https://us.i.posthog.com';
   const owner = analyticsId(shopIdArg) || shopId || 'ratnadeep-demo';
   const now = Date.now();
   const flagKey = POS_COUNTER_EXPERIMENT;
   const namesA = ['Arjun Mehta', 'Suresh Verma', 'Deepak Joshi', 'Kavita Sharma', 'Manoj Tiwari', 'Anita Desai', 'Rakesh Nair', 'Pooja Patel', 'Vikash Kumar', 'Meena Iyer'];
   const namesB = ['Priya Reddy', 'Karthik Rao', 'Neha Kulkarni', 'Rohan Gupta', 'Sneha Menon', 'Aditya Singh', 'Divya Kapoor', 'Nikhil Bansal', 'Shreya Chatterjee', 'Varun Shetty'];
+  const batch = [];
 
-  schedule('posthog', async () => {
-    const sdk = await readPostHog();
-    if (!sdk) return;
-
-    // 10 distinct users in Version A (Control - Basic): 40% checkout completion, slower (6.5s)
-    for (let i = 1; i <= 10; i++) {
-      const fullName = namesA[i - 1];
-      const slug = fullName.toLowerCase().replace(/\s+/g, '_');
-      const uid = `user_${slug}_${(now % 10000) + i}`;
-      const cid = `bill_a_${now}_${i}`;
-      const t0 = new Date(now - (25 - i) * 60000);
-      sdk.capture('$feature_flag_called', {
-        distinct_id: uid,
-        shop_id: owner,
-        ab_version: 'A',
-        counter_id: 'counter-1',
-        $feature_flag: flagKey,
-        $feature_flag_response: 'control',
+  // 10 distinct users in Version A (Control - Basic): 40% checkout completion, slower (6.5s)
+  for (let i = 1; i <= 10; i++) {
+    const fullName = namesA[i - 1];
+    const slug = fullName.toLowerCase().replace(/\s+/g, '_');
+    const uid = `user_${slug}_${(now % 10000) + i}`;
+    const cid = `bill_a_${now}_${i}`;
+    const t0 = new Date(now - (10 - i) * 5000);
+    const t1 = new Date(t0.getTime() + 6400);
+    batch.push({
+      event: '$feature_flag_called',
+      distinct_id: uid,
+      timestamp: t0.toISOString(),
+      properties: {
+        shop_id: owner, ab_version: 'A', counter_id: 'counter-1',
+        $feature_flag: flagKey, $feature_flag_response: 'control',
         $set: { name: fullName, plan_version: 'Version A' }
-      }, { timestamp: t0 });
-      sdk.capture(POS_COUNTER_EXPOSURE, {
-        distinct_id: uid,
-        user_id: uid,
-        shop_id: owner,
-        counter_id: 'counter-1',
-        checkout_id: cid,
-        checkout_variant: 'control',
-        experiment_key: flagKey
-      }, { timestamp: t0 });
-
-      if (i <= 4) {
-        sdk.capture(POS_COUNTER_COMPLETION, {
-          distinct_id: uid,
-          user_id: uid,
-          shop_id: owner,
-          counter_id: 'counter-1',
-          checkout_id: cid,
-          checkout_variant: 'control',
-          experiment_key: flagKey,
-          duration_ms: 6100 + i * 240
-        }, { timestamp: new Date(t0.getTime() + 6400) });
-      } else {
-        sdk.capture('Checkout Abandoned', {
-          distinct_id: uid,
-          user_id: uid,
-          shop_id: owner,
-          counter_id: 'counter-1',
-          checkout_id: cid,
-          checkout_variant: 'control',
-          experiment_key: flagKey,
-          duration_ms: 7800,
-          exit_type: 'discard'
-        }, { timestamp: new Date(t0.getTime() + 7800) });
       }
-    }
-
-    // 10 distinct users in Version B (Test - Full AI + Smart Express): 90% completion, fast (1.9s)
-    for (let i = 1; i <= 10; i++) {
-      const fullName = namesB[i - 1];
-      const slug = fullName.toLowerCase().replace(/\s+/g, '_');
-      const uid = `user_${slug}_${(now % 10000) + 10 + i}`;
-      const cid = `bill_b_${now}_${i}`;
-      const t0 = new Date(now - (14 - i) * 60000);
-      sdk.capture('$feature_flag_called', {
+    });
+    batch.push({
+      event: POS_COUNTER_EXPOSURE,
+      distinct_id: uid,
+      timestamp: t0.toISOString(),
+      properties: {
+        user_id: uid, shop_id: owner, counter_id: 'counter-1',
+        checkout_id: cid, checkout_variant: 'control', experiment_key: flagKey,
+        ['$feature/' + flagKey]: 'control'
+      }
+    });
+    if (i <= 4) {
+      batch.push({
+        event: POS_COUNTER_COMPLETION,
         distinct_id: uid,
-        shop_id: owner,
-        ab_version: 'B',
-        counter_id: 'counter-2',
-        $feature_flag: flagKey,
-        $feature_flag_response: 'test',
+        timestamp: t1.toISOString(),
+        properties: {
+          user_id: uid, shop_id: owner, counter_id: 'counter-1',
+          checkout_id: cid, checkout_variant: 'control', experiment_key: flagKey,
+          ['$feature/' + flagKey]: 'control', duration_ms: 6100 + i * 240
+        }
+      });
+    } else {
+      batch.push({
+        event: 'Checkout Abandoned',
+        distinct_id: uid,
+        timestamp: t1.toISOString(),
+        properties: {
+          user_id: uid, shop_id: owner, counter_id: 'counter-1',
+          checkout_id: cid, checkout_variant: 'control', experiment_key: flagKey,
+          ['$feature/' + flagKey]: 'control', duration_ms: 7800, exit_type: 'discard'
+        }
+      });
+    }
+  }
+
+  // 10 distinct users in Version B (Test - Full AI + Smart Express): 90% completion, fast (1.9s)
+  for (let i = 1; i <= 10; i++) {
+    const fullName = namesB[i - 1];
+    const slug = fullName.toLowerCase().replace(/\s+/g, '_');
+    const uid = `user_${slug}_${(now % 10000) + 10 + i}`;
+    const cid = `bill_b_${now}_${i}`;
+    const t0 = new Date(now - (10 - i) * 5000);
+    const t1 = new Date(t0.getTime() + 1950);
+    batch.push({
+      event: '$feature_flag_called',
+      distinct_id: uid,
+      timestamp: t0.toISOString(),
+      properties: {
+        shop_id: owner, ab_version: 'B', counter_id: 'counter-2',
+        $feature_flag: flagKey, $feature_flag_response: 'test',
         $set: { name: fullName, plan_version: 'Version B' }
-      }, { timestamp: t0 });
-      sdk.capture(POS_COUNTER_EXPOSURE, {
-        distinct_id: uid,
-        user_id: uid,
-        shop_id: owner,
-        counter_id: 'counter-2',
-        checkout_id: cid,
-        checkout_variant: 'test',
-        experiment_key: flagKey
-      }, { timestamp: t0 });
-
-      if (i <= 9) {
-        sdk.capture(POS_COUNTER_COMPLETION, {
-          distinct_id: uid,
-          user_id: uid,
-          shop_id: owner,
-          counter_id: 'counter-2',
-          checkout_id: cid,
-          checkout_variant: 'test',
-          experiment_key: flagKey,
-          duration_ms: 1750 + i * 95
-        }, { timestamp: new Date(t0.getTime() + 1950) });
-      } else {
-        sdk.capture('Checkout Abandoned', {
-          distinct_id: uid,
-          user_id: uid,
-          shop_id: owner,
-          counter_id: 'counter-2',
-          checkout_id: cid,
-          checkout_variant: 'test',
-          experiment_key: flagKey,
-          duration_ms: 3200,
-          exit_type: 'discard'
-        }, { timestamp: new Date(t0.getTime() + 3200) });
       }
+    });
+    batch.push({
+      event: POS_COUNTER_EXPOSURE,
+      distinct_id: uid,
+      timestamp: t0.toISOString(),
+      properties: {
+        user_id: uid, shop_id: owner, counter_id: 'counter-2',
+        checkout_id: cid, checkout_variant: 'test', experiment_key: flagKey,
+        ['$feature/' + flagKey]: 'test'
+      }
+    });
+    if (i <= 9) {
+      batch.push({
+        event: POS_COUNTER_COMPLETION,
+        distinct_id: uid,
+        timestamp: t1.toISOString(),
+        properties: {
+          user_id: uid, shop_id: owner, counter_id: 'counter-2',
+          checkout_id: cid, checkout_variant: 'test', experiment_key: flagKey,
+          ['$feature/' + flagKey]: 'test', duration_ms: 1750 + i * 95
+        }
+      });
+    } else {
+      batch.push({
+        event: 'Checkout Abandoned',
+        distinct_id: uid,
+        timestamp: t1.toISOString(),
+        properties: {
+          user_id: uid, shop_id: owner, counter_id: 'counter-2',
+          checkout_id: cid, checkout_variant: 'test', experiment_key: flagKey,
+          ['$feature/' + flagKey]: 'test', duration_ms: 3200, exit_type: 'discard'
+        }
+      });
     }
-  });
+  }
+
+  fetch(`${host}/batch/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ api_key: key, batch })
+  }).catch(() => {});
   return true;
 }
 
