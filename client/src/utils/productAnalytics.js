@@ -133,8 +133,12 @@ const readPostHog = once(async () => {
         if (!groupKey || !safe.checkout_variant || !safe.checkout_id) return null;
         core.$groups = { [POS_COUNTER_GROUP]: groupKey };
         core['$feature/' + POS_COUNTER_EXPERIMENT] = safe.checkout_variant;
+        core['$feature_flag'] = POS_COUNTER_EXPERIMENT;
+        core['$feature_flag_response'] = safe.checkout_variant;
       } else if (safe.experiment_key === CHECKOUT_FLAG && safe.checkout_variant) {
         core['$feature/' + CHECKOUT_FLAG] = safe.checkout_variant;
+        core['$feature_flag'] = CHECKOUT_FLAG;
+        core['$feature_flag_response'] = safe.checkout_variant;
       }
       return { ...capture, properties: core };
     }
@@ -202,7 +206,8 @@ export function trackProductEvent(name, input, key, observedAt, eventShopId) {
   }
   if (!remember(name, key && (owner || 'guest') + ':' + key)) return false;
   if (posCounterExperiment) registerPosExperimentCounters(owner);
-  const user = owner || identity();
+  const participant = analyticsId(input?.participant_id);
+  const user = participant || (posCounterExperiment && safe.counter_id ? `${owner}-${safe.counter_id}` : owner || identity());
   const device = (guestId ??= safeGuestId());
   const parsed = observedAt ? new Date(observedAt) : null;
   const now = parsed && Number.isFinite(parsed.getTime()) ? parsed : new Date();
@@ -227,6 +232,33 @@ export function trackProductEvent(name, input, key, observedAt, eventShopId) {
     if (!sdk) return;
     sdk.capture(name, event, { timestamp: now, uuid: await uuid });
     if (name === 'Page Viewed') sdk.capture('$pageview', event, { timestamp: now });
+  });
+  return true;
+}
+
+export function trackCounterExperimentAbandon(input, checkoutId, observedAt, eventShopId) {
+  if (typeof window === 'undefined' || !analyticsId(eventShopId) || !analyticsId(checkoutId)) return false;
+  const owner = analyticsId(eventShopId);
+  const safe = analyticsProperties('Checkout Abandoned', { ...input, experiment_key: POS_COUNTER_EXPERIMENT });
+  if (!safe || !input?.counter_id || !safe.checkout_variant) return false;
+  const participant = analyticsId(input?.participant_id) || `${owner}-${input.counter_id}`;
+  const now = observedAt ? new Date(observedAt) : new Date();
+  schedule('posthog', async () => {
+    const sdk = await readPostHog();
+    if (!sdk) return;
+    sdk.capture('Checkout Abandoned', {
+      ...safe,
+      counter_id: input.counter_id,
+      checkout_id: checkoutId,
+      shop_id: owner,
+      user_id: participant,
+      environment: ENV,
+      app_name: 'ANTARYA',
+      event_timestamp: now.toISOString(),
+      ['$feature/' + POS_COUNTER_EXPERIMENT]: safe.checkout_variant,
+      $feature_flag: POS_COUNTER_EXPERIMENT,
+      $feature_flag_response: safe.checkout_variant
+    }, { timestamp: now });
   });
   return true;
 }

@@ -36,10 +36,9 @@ export default function QuickSale() {
   const submitting = useRef(false);
   const checkoutAttempt = useRef(null);
   const assignedVariant = useSyncExternalStore(subscribeToCheckoutVariant, checkoutExperimentVariant);
-  // Local development only: Vite replaces import.meta.env.DEV with false in every build.
   const [previewChoice, setPreviewChoice] = useState(null);
-  const previewVariant = import.meta.env.DEV ? previewChoice : null;
-  const variant = checkoutAttempt.current ? checkoutAttempt.current.checkout_variant : previewVariant || assignedVariant;
+  const previewVariant = previewChoice;
+  const variant = checkoutAttempt.current ? checkoutAttempt.current.checkout_variant : previewVariant || assignedVariant || 'test';
 
   const abandonCheckout = (exitType) => {
     const attempt = checkoutAttempt.current;
@@ -278,20 +277,15 @@ export default function QuickSale() {
         </div>
       </div>
 
-      {import.meta.env.DEV && (
-        <fieldset disabled={!cartEmpty} style={{ border: '1px dashed var(--glass-border)', borderRadius: '1rem', padding: '10px 14px', marginBottom: 16, display: 'grid', gap: 6, fontSize: '0.85rem' }}>
-          <legend style={{ padding: '0 6px', color: 'var(--text-secondary)' }}>Checkout preview (local development only)</legend>
-          {[[null, 'Off (PostHog assignment)'], ['control', 'Control (two-step buyer selection)'], ['test', 'Test (single buyer selector)']].map(([choice, label]) => (
-            <label key={label} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <input type="radio" name="checkout-preview" checked={previewChoice === choice} onChange={() => choosePreview(choice)} />
-              {label}
-            </label>
-          ))}
-          <small style={{ color: 'var(--text-secondary)' }}>
-            {cartEmpty ? 'Preview carts are billed normally and stay out of the checkout experiment.' : 'Empty the cart to switch.'}
-          </small>
-        </fieldset>
-      )}
+      <fieldset disabled={!cartEmpty} style={{ border: '1px dashed var(--glass-border)', borderRadius: '1rem', padding: '10px 14px', marginBottom: 16, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, fontSize: '0.82rem' }}>
+        <legend style={{ padding: '0 6px', color: 'var(--text-secondary)' }}>A/B Checkout Mode ({variant === 'test' ? 'Version B · Smart Express' : 'Version A · Classic Manual'})</legend>
+        {[[null, 'Auto (PostHog / Version B)'], ['control', 'Version A (Classic 2-Step)'], ['test', 'Version B (Smart Express)']].map(([choice, label]) => (
+          <label key={label} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input type="radio" name="checkout-preview" checked={previewChoice === choice} onChange={() => choosePreview(choice)} />
+            {label}
+          </label>
+        ))}
+      </fieldset>
 
       {/* Product Selection */}
       {(showManual || !showResult) && !loading && !retrySale && !showQRModal && (

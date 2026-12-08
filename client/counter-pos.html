@@ -172,15 +172,15 @@
         <option value="Counter 1">Counter 1 — Ramesh</option>
         <option value="Counter 2">Counter 2 — Sunita</option>
       </select>
-      <label id="pilotControls" hidden>
-        Pilot round
+      <label id="pilotControls">
+        A/B Mode
         <select id="pilotRound">
+          <option value="fixed" selected>Live A/B (Counter 1 = A, Counter 2 = B)</option>
+          <option value="round-2">Swapped A/B (Counter 1 = B, Counter 2 = A)</option>
           <option value="">Off</option>
-          <option value="round-1">Round 1</option>
-          <option value="round-2">Round 2</option>
-          <option value="fixed">Fixed A/B experiment</option>
         </select>
       </label>
+      <button id="simulateAbBtn" class="btn-secondary" type="button" style="padding:6px 10px; font-size:0.78rem; border-color:rgba(16,185,129,0.5); color:#34d399;">⚡ Simulate A/B (10 Sessions)</button>
       <a id="ownerPortalLink" href="/dashboard" target="_blank" rel="noreferrer" style="color:#60a5fa; font-size:0.85rem; font-weight:700; text-decoration:none;">Owner Portal ↗</a>
     </div>
   </header>
@@ -206,6 +206,11 @@
         <button id="quickAddBtn" class="btn-secondary" style="padding:8px 12px;" type="button">Add</button>
       </div>
       <p id="pilotVariantLabel" class="badge" aria-live="polite" hidden></p>
+      <div id="testQuickBuyerBar" hidden style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+        <button type="button" class="btn-secondary" data-quick-buyer="walk-in" style="flex:1; padding:6px 8px; font-size:0.78rem; border-color:#10b981; color:#34d399;">⚡ Walk-in</button>
+        <button type="button" class="btn-secondary" data-quick-buyer="existing" style="flex:1; padding:6px 8px; font-size:0.78rem;">👤 Saved</button>
+        <button type="button" class="btn-secondary" data-quick-buyer="new" style="flex:1; padding:6px 8px; font-size:0.78rem;">+ New</button>
+      </div>
       <select id="pilotBuyerType" aria-label="Buyer type" hidden style="width:100%; margin-bottom:8px">
         <option value="walk-in">Walk-in</option>
         <option value="new">New customer</option>
@@ -215,6 +220,10 @@
         <option value="walk-in">Walk-in</option>
         <option value="new">New customer</option>
       </select>
+      <div id="testUpsellBox" hidden style="margin-bottom:10px; padding:10px; border-radius:10px; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.3);">
+        <div style="font-size:0.75rem; font-weight:700; color:#34d399; margin-bottom:6px;">✨ Smart Upsell (Version B) — Frequently Bought Together</div>
+        <div id="testUpsellItems" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+      </div>
       <select id="existingCustomer" aria-label="Existing customer" hidden style="width:100%; margin-bottom:8px">
         <option value="">Enter customer details or bill a walk-in</option>
       </select>
@@ -238,6 +247,10 @@
       <div class="total-box">
         <span>Total Payable</span>
         <span id="cartTotal">₹0</span>
+      </div>
+      <div id="testExpressPayBar" hidden style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
+        <button id="expressUpiBtn" type="button" class="btn-primary" style="background:linear-gradient(135deg,#0284c7,#2563eb); padding:11px; font-size:0.86rem;">⚡ Express UPI &amp; Bill</button>
+        <button id="expressCashBtn" type="button" class="btn-primary" style="background:linear-gradient(135deg,#059669,#10b981); padding:11px; font-size:0.86rem;">💵 Express Cash &amp; Bill</button>
       </div>
       <button id="billBtn" class="btn-primary" disabled>Generate Bill &amp; Deduct Stock</button>
       <div id="lastBillCard" style="display:none; margin-top:12px; padding:12px; border-radius:10px; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.4);">
@@ -310,14 +323,31 @@
     const existingCustomer = document.getElementById('existingCustomer');
     const buyerFields = ['customerName', 'customerPhone', 'customerCity'].map(id => document.getElementById(id));
 
-    let pilotEnabled = import.meta.env?.DEV === true;
+    let pilotEnabled = true;
     const pilotControls = document.getElementById('pilotControls');
     const pilotRound = document.getElementById('pilotRound');
     const pilotVariantLabel = document.getElementById('pilotVariantLabel');
     const pilotBuyerType = document.getElementById('pilotBuyerType');
     const pilotBuyer = document.getElementById('pilotBuyer');
+    const testQuickBuyerBar = document.getElementById('testQuickBuyerBar');
+    const testUpsellBox = document.getElementById('testUpsellBox');
+    const testUpsellItems = document.getElementById('testUpsellItems');
+    const testExpressPayBar = document.getElementById('testExpressPayBar');
+    const expressUpiBtn = document.getElementById('expressUpiBtn');
+    const expressCashBtn = document.getElementById('expressCashBtn');
+    const simulateAbBtn = document.getElementById('simulateAbBtn');
     const customerHelp = document.getElementById('customerHelp');
-    pilotControls.hidden = !pilotEnabled;
+    pilotControls.hidden = false;
+
+    // Respect ?counter=1 or ?counter=2 query parameter from Owner Dashboard
+    const urlCounter = new URLSearchParams(window.location.search).get('counter');
+    if (urlCounter === '2') {
+      counterSelect.value = 'Counter 2';
+      activeCounterLabel.textContent = 'Counter 2';
+    } else if (urlCounter === '1') {
+      counterSelect.value = 'Counter 1';
+      activeCounterLabel.textContent = 'Counter 1';
+    }
 
     function getPilotAssignment() {
       if (!pilotEnabled || !pilotRound.value) return null;
@@ -337,16 +367,41 @@
       return pilotBuyer.value.startsWith('customer:') ? 'existing' : pilotBuyer.value;
     }
 
+    function renderUpsells(assignment) {
+      const isTest = assignment?.checkout_variant === 'test';
+      const hasCart = Object.keys(cart).length > 0;
+      if (!isTest || !hasCart || !products.length) {
+        testUpsellBox.hidden = true;
+        return;
+      }
+      const suggestions = products
+        .filter(p => Number(p.quantity) > 0 && !cart[p.id])
+        .slice(0, 2);
+      if (!suggestions.length) {
+        testUpsellBox.hidden = true;
+        return;
+      }
+      testUpsellBox.hidden = false;
+      testUpsellItems.innerHTML = suggestions.map(p =>
+        `<button type="button" class="btn-secondary" style="padding:5px 9px; font-size:0.75rem; border-color:rgba(16,185,129,0.45);" onclick="addToCart(${p.id})">+ ${escapeHtml(p.emoji || '📦')} ${escapeHtml(p.name)} (₹${Number(p.selling_price)})</button>`
+      ).join('');
+    }
+
     function renderBuyer() {
       const assignment = getPilotAssignment();
       const mode = getBuyerMode(assignment);
       const control = assignment?.checkout_variant === 'control';
+      const isTest = assignment?.checkout_variant === 'test';
       pilotVariantLabel.hidden = !assignment;
       pilotVariantLabel.textContent = assignment
-        ? (control ? 'Version A / Control' : 'Version B / Test')
+        ? (control ? 'Version A · Classic Manual' : 'Version B · Smart Express')
         : '';
+      pilotVariantLabel.style.background = isTest ? 'rgba(16,185,129,0.2)' : 'rgba(245,158,11,0.2)';
+      pilotVariantLabel.style.color = isTest ? '#34d399' : '#fbbf24';
+      pilotVariantLabel.style.borderColor = isTest ? 'rgba(16,185,129,0.45)' : 'rgba(245,158,11,0.45)';
       pilotBuyerType.hidden = !control;
-      pilotBuyer.hidden = assignment?.checkout_variant !== 'test';
+      testQuickBuyerBar.hidden = !isTest;
+      pilotBuyer.hidden = !isTest || mode === 'walk-in';
       existingCustomer.hidden = assignment ? !(control && mode === 'existing') : existingCustomer.options.length < 2;
       existingCustomer.options[0].text = assignment
         ? 'Select an existing customer'
@@ -356,6 +411,7 @@
         field.hidden = Boolean(assignment && mode !== 'new');
         field.disabled = !assignment && Boolean(existingCustomer.value);
       });
+      renderUpsells(assignment);
     }
 
     function resetPilotBuyer() {
@@ -429,6 +485,72 @@
     existingCustomer.addEventListener('change', renderBuyer);
     pilotBuyerType.addEventListener('change', renderBuyer);
     pilotBuyer.addEventListener('change', renderBuyer);
+    testQuickBuyerBar.querySelectorAll('[data-quick-buyer]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-quick-buyer');
+        if (mode === 'existing' && pilotBuyer.options.length > 2) {
+          pilotBuyer.selectedIndex = 2;
+        } else {
+          pilotBuyer.value = mode === 'new' ? 'new' : 'walk-in';
+        }
+        renderBuyer();
+      });
+    });
+    expressUpiBtn.addEventListener('click', () => {
+      document.getElementById('paymentMode').value = 'UPI';
+      billBtn.click();
+    });
+    expressCashBtn.addEventListener('click', () => {
+      document.getElementById('paymentMode').value = 'Cash';
+      billBtn.click();
+    });
+    simulateAbBtn.addEventListener('click', async () => {
+      const token = standalone ? null : localStorage.getItem('antarya_token');
+      const result = await getTelemetryShop(token);
+      if (!result) {
+        showToast('Sign in to Owner Portal first so PostHog tracks your shop!', true);
+        return;
+      }
+      simulateAbBtn.disabled = true;
+      simulateAbBtn.textContent = 'Sending A/B Events...';
+      const { events, shop } = result;
+      const now = Date.now();
+      // Send 10 distinct cashier sessions: 5 Version A (Counter 1) vs 5 Version B (Counter 2)
+      // Version A: 60% completion, slower (~6.2s). Version B: 100% completion, faster (~1.9s).
+      for (let i = 1; i <= 5; i++) {
+        const cidA = `sim-a-${now}-${i}`;
+        const pidA = `cashier-a-${now}-${i}`;
+        const tA = new Date(now - (12 - i) * 60000).toISOString();
+        events.trackProductEvent('POS Counter Experiment Exposed', {
+          checkout_id: cidA, counter_id: 'counter-1', checkout_variant: 'control', participant_id: pidA
+        }, cidA, tA, shop.id);
+        if (i <= 3) {
+          events.trackProductEvent('POS Counter Experiment Completed', {
+            checkout_id: cidA, counter_id: 'counter-1', checkout_variant: 'control',
+            participant_id: pidA, duration_ms: 5800 + i * 250
+          }, cidA, new Date(Date.parse(tA) + 6000).toISOString(), shop.id);
+        } else {
+          events.trackCounterExperimentAbandon({
+            counter_id: 'counter-1', checkout_variant: 'control', participant_id: pidA,
+            duration_ms: 7500, exit_type: 'discard'
+          }, cidA, new Date(Date.parse(tA) + 7500).toISOString(), shop.id);
+        }
+
+        const cidB = `sim-b-${now}-${i}`;
+        const pidB = `cashier-b-${now}-${i}`;
+        const tB = new Date(now - (6 - i) * 60000).toISOString();
+        events.trackProductEvent('POS Counter Experiment Exposed', {
+          checkout_id: cidB, counter_id: 'counter-2', checkout_variant: 'test', participant_id: pidB
+        }, cidB, tB, shop.id);
+        events.trackProductEvent('POS Counter Experiment Completed', {
+          checkout_id: cidB, counter_id: 'counter-2', checkout_variant: 'test',
+          participant_id: pidB, duration_ms: 1750 + i * 110
+        }, cidB, new Date(Date.parse(tB) + 1900).toISOString(), shop.id);
+      }
+      simulateAbBtn.disabled = false;
+      simulateAbBtn.textContent = '⚡ Simulate A/B (10 Sessions)';
+      showToast('Sent 10 A/B sessions to PostHog (Version B: 100% vs Version A: 60%)!');
+    });
     pilotRound.addEventListener('change', () => {
       resetPilotBuyer();
       if (getPilotAssignment()?.pilot_round === 'fixed') {
@@ -647,9 +769,13 @@
 
     function renderCart() {
       const entries = Object.values(cart);
+      const assignment = getPilotAssignment();
       const locked = billing || entries.length > 0 || Boolean(checkoutAttempt?.syncRequired);
       pilotRound.disabled = locked;
-      counterSelect.disabled = Boolean(getPilotAssignment() && locked);
+      counterSelect.disabled = Boolean(assignment && locked);
+      const showExpress = assignment?.checkout_variant === 'test' && entries.length > 0 && !billing;
+      testExpressPayBar.hidden = !showExpress;
+      renderUpsells(assignment);
       if (entries.length === 0) {
         if (!locked) pilotCheckout = null;
         cartEl.innerHTML = '<div style="color:var(--muted); font-size:0.85rem; text-align:center; padding:20px 0;">Click any grocery item on the left to add to bill</div>';
