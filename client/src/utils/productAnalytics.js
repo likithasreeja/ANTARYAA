@@ -422,6 +422,8 @@ export function trackABExperimentBatch(shopIdArg) {
   const owner = analyticsId(shopIdArg) || shopId || 'ratnadeep-demo';
   const now = Date.now();
   const flagKey = POS_COUNTER_EXPERIMENT;
+  const namesA = ['Arjun Mehta', 'Suresh Verma', 'Deepak Joshi', 'Kavita Sharma', 'Manoj Tiwari', 'Anita Desai', 'Rakesh Nair', 'Pooja Patel', 'Vikash Kumar', 'Meena Iyer'];
+  const namesB = ['Priya Reddy', 'Karthik Rao', 'Neha Kulkarni', 'Rohan Gupta', 'Sneha Menon', 'Aditya Singh', 'Divya Kapoor', 'Nikhil Bansal', 'Shreya Chatterjee', 'Varun Shetty'];
 
   schedule('posthog', async () => {
     const sdk = await readPostHog();
@@ -429,8 +431,10 @@ export function trackABExperimentBatch(shopIdArg) {
 
     // 10 distinct users in Version A (Control - Basic): 40% checkout completion, slower (6.5s)
     for (let i = 1; i <= 10; i++) {
-      const uid = `user-a-${now}-${i}`;
-      const cid = `ab-a-${now}-${i}`;
+      const fullName = namesA[i - 1];
+      const slug = fullName.toLowerCase().replace(/\s+/g, '_');
+      const uid = `user_${slug}_${(now % 10000) + i}`;
+      const cid = `bill_a_${now}_${i}`;
       const t0 = new Date(now - (25 - i) * 60000);
       sdk.capture('$feature_flag_called', {
         distinct_id: uid,
@@ -438,7 +442,8 @@ export function trackABExperimentBatch(shopIdArg) {
         ab_version: 'A',
         counter_id: 'counter-1',
         $feature_flag: flagKey,
-        $feature_flag_response: 'control'
+        $feature_flag_response: 'control',
+        $set: { name: fullName, plan_version: 'Version A' }
       }, { timestamp: t0 });
       sdk.capture(POS_COUNTER_EXPOSURE, {
         distinct_id: uid,
@@ -478,8 +483,10 @@ export function trackABExperimentBatch(shopIdArg) {
 
     // 10 distinct users in Version B (Test - Full AI + Smart Express): 90% completion, fast (1.9s)
     for (let i = 1; i <= 10; i++) {
-      const uid = `user-b-${now}-${i}`;
-      const cid = `ab-b-${now}-${i}`;
+      const fullName = namesB[i - 1];
+      const slug = fullName.toLowerCase().replace(/\s+/g, '_');
+      const uid = `user_${slug}_${(now % 10000) + 10 + i}`;
+      const cid = `bill_b_${now}_${i}`;
       const t0 = new Date(now - (14 - i) * 60000);
       sdk.capture('$feature_flag_called', {
         distinct_id: uid,
@@ -487,7 +494,8 @@ export function trackABExperimentBatch(shopIdArg) {
         ab_version: 'B',
         counter_id: 'counter-2',
         $feature_flag: flagKey,
-        $feature_flag_response: 'test'
+        $feature_flag_response: 'test',
+        $set: { name: fullName, plan_version: 'Version B' }
       }, { timestamp: t0 });
       sdk.capture(POS_COUNTER_EXPOSURE, {
         distinct_id: uid,
