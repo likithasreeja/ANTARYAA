@@ -30,6 +30,8 @@ router.post('/register', async (req, res) => {
     // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
 
+    const isRatnadeep = /^ratnadeep(\s+.*)?$/i.test(String(name).trim());
+
     // Create shop
     const shop = new db.shops({
       id: uuidv4(),
@@ -38,7 +40,9 @@ router.post('/register', async (req, res) => {
       city: city || '',
       phone,
       password: hashedPassword,
-      setupComplete: false
+      setupComplete: false,
+      plan: isRatnadeep ? 'pro' : 'free',
+      maxCounters: isRatnadeep ? 2 : 0
     });
     await shop.save();
 
@@ -52,7 +56,9 @@ router.post('/register', async (req, res) => {
         ownerName: shop.ownerName,
         city: shop.city,
         phone: shop.phone,
-        setupComplete: shop.setupComplete
+        setupComplete: shop.setupComplete,
+        plan: shop.plan || 'free',
+        maxCounters: shop.maxCounters || 0
       }
     });
   } catch (err) {
@@ -90,7 +96,9 @@ router.post('/login', async (req, res) => {
         ownerName: shop.ownerName,
         city: shop.city,
         phone: shop.phone,
-        setupComplete: shop.setupComplete
+        setupComplete: shop.setupComplete,
+        plan: shop.plan || 'free',
+        maxCounters: shop.maxCounters || 0
       }
     });
   } catch (err) {
@@ -112,11 +120,40 @@ router.get('/me', authMiddleware, async (req, res) => {
       ownerName: shop.ownerName,
       city: shop.city,
       phone: shop.phone,
-      setupComplete: shop.setupComplete
+      setupComplete: shop.setupComplete,
+      plan: shop.plan || 'free',
+      maxCounters: shop.maxCounters || 0
     });
   } catch (err) {
     console.error('Me error:', err);
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// PUT /api/auth/upgrade-plan — unlocks personalized number of Counter POS terminals after payment
+router.put('/upgrade-plan', authMiddleware, async (req, res) => {
+  try {
+    const counters = Math.min(10, Math.max(1, parseInt(req.body.counters, 10) || 1));
+    const shop = await db.shops.findOne({ id: req.shopId });
+    if (!shop) return res.status(404).json({ error: 'Shop not found' });
+
+    shop.plan = 'pro';
+    shop.maxCounters = counters;
+    await shop.save();
+
+    res.json({
+      id: shop.id,
+      name: shop.name,
+      ownerName: shop.ownerName,
+      city: shop.city,
+      phone: shop.phone,
+      setupComplete: shop.setupComplete,
+      plan: shop.plan,
+      maxCounters: shop.maxCounters
+    });
+  } catch (err) {
+    console.error('Upgrade plan error:', err);
+    res.status(500).json({ error: 'Failed to upgrade plan' });
   }
 });
 

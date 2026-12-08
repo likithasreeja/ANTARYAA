@@ -70,6 +70,14 @@ function ProtectedRoute({ children }) {
   return children;
 }
 
+function CounterRoute({ children }) {
+  const { hasCounterAccess } = useStore();
+  if (!hasCounterAccess) {
+    return <Navigate to="/subscription" replace />;
+  }
+  return children;
+}
+
 export default function App() {
   const { isAuthenticated, loading, shop } = useStore();
   const location = useLocation();
@@ -137,7 +145,7 @@ export default function App() {
             <Route path="/analytics-setup" element={<ProtectedRoute><AnalyticsSetup /></ProtectedRoute>} />
             <Route path="/decision-center" element={<ProtectedRoute><DecisionCenter /></ProtectedRoute>} />
             <Route path="/learning-engine" element={<ProtectedRoute><LearningEngine /></ProtectedRoute>} />
-            <Route path="/sale" element={<ProtectedRoute><QuickSale /></ProtectedRoute>} />
+            <Route path="/sale" element={<ProtectedRoute><CounterRoute><QuickSale /></CounterRoute></ProtectedRoute>} />
             <Route path="/add-stock" element={<ProtectedRoute><AddStock /></ProtectedRoute>} />
             <Route path="/stock" element={<ProtectedRoute><MyStock /></ProtectedRoute>} />
             <Route path="/inventory-planner" element={<ProtectedRoute><InventoryPlanner /></ProtectedRoute>} />

@@ -10,15 +10,58 @@ const ALL_MONTHS = [
 ];
 
 export default function Subscription() {
-  const { showToast, shop } = useStore();
+  const { showToast, shop, token, hasCounterAccess, maxCounters, updateShop } = useStore();
   const [payments, setPayments] = useState([]);
   const [storageMode, setStorageMode] = useState('supabase');
   const [showQr, setShowQr] = useState(true);
   const [selectedMonth, setSelectedMonth] = useState('Dec 26');
-  const [amount, setAmount] = useState('299');
+  const [requestedCounters, setRequestedCounters] = useState(maxCounters > 0 ? maxCounters : 1);
+  const personalizedPrice = 299 + Math.max(0, requestedCounters - 1) * 149;
+  const [amount, setAmount] = useState(String(personalizedPrice));
   const [paymentMode, setPaymentMode] = useState('UPI');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [upgrading, setUpgrading] = useState(false);
+
+  const handleSelectCounters = (count) => {
+    setRequestedCounters(count);
+    setAmount(String(299 + Math.max(0, count - 1) * 149));
+  };
+
+  const handleUnlockCounters = async () => {
+    setUpgrading(true);
+    try {
+      const price = 299 + Math.max(0, requestedCounters - 1) * 149;
+      await fetch(`${API_BASE}/live/subscriptions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          shopName: shop?.name || 'Shop',
+          monthLabel: selectedMonth,
+          amount: price,
+          paymentMode,
+          note: `Pro Plan unlocked: ${requestedCounters} Counter POS terminal(s)`,
+        }),
+      }).catch(() => {});
+
+      const res = await fetch(`${API_BASE}/auth/upgrade-plan`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ counters: requestedCounters })
+      });
+      if (!res.ok) throw new Error('Failed to activate Counter POS plan');
+      const updatedShop = await res.json();
+      updateShop(updatedShop);
+      showToast(`Unlocked ${requestedCounters} Counter POS terminal${requestedCounters > 1 ? 's' : ''} for ${shop?.name}!`, 'success');
+      await loadPayments();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+    setUpgrading(false);
+  };
 
   const upiUrl = `upi://pay?pa=payments@antarya&pn=Antarya%20Kirana&am=${amount || 299}&cu=INR&tn=Antarya%20Subscription%20${encodeURIComponent(selectedMonth)}`;
 
@@ -102,6 +145,59 @@ export default function Subscription() {
         <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '4px 10px', borderRadius: 999, background: 'rgba(16,185,129,0.15)', color: '#10b981', border: '1px solid rgba(16,185,129,0.4)' }}>
           ● Synced ({storageMode === 'supabase' ? 'Supabase Cloud' : 'Live'})
         </span>
+      </div>
+
+      {/* Personalized Counter POS Plan Card */}
+      <div style={{
+        background: hasCounterAccess ? 'rgba(16,185,129,0.08)' : 'rgba(251,191,36,0.08)',
+        border: hasCounterAccess ? '1px solid rgba(16,185,129,0.35)' : '1px solid rgba(251,191,36,0.4)',
+        borderRadius: 16, padding: 20, marginBottom: 24
+      }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
+          <div>
+            <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.6, color: hasCounterAccess ? '#34d399' : '#fbbf24' }}>
+              {hasCounterAccess ? `Active Pro Plan • ${maxCounters} Counter POS Enabled` : 'Free Inventory Plan • Counter POS Locked'}
+            </div>
+            <h2 style={{ margin: '6px 0 4px', fontSize: '1.2rem', fontWeight: 800 }}>
+              {hasCounterAccess
+                ? `Your shop has ${maxCounters} active Counter POS terminal${maxCounters > 1 ? 's' : ''}`
+                : 'Choose how many Counter POS terminals your shop needs'}
+            </h2>
+            <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
+              Base Pro Plan: ₹299/mo (1 Counter POS + Live Inventory Deduction) • Extra Counters: +₹149/mo each
+            </p>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+            {[1, 2, 3, 4, 5].map(num => (
+              <button
+                key={num}
+                type="button"
+                onClick={() => handleSelectCounters(num)}
+                style={{
+                  padding: '8px 14px', borderRadius: 10, fontWeight: 700, cursor: 'pointer',
+                  border: requestedCounters === num ? '2px solid #fbbf24' : '1px solid var(--border)',
+                  background: requestedCounters === num ? 'rgba(251,191,36,0.2)' : 'var(--bg-card)',
+                  color: requestedCounters === num ? '#fbbf24' : 'var(--text-primary)'
+                }}
+              >
+                {num} {num === 1 ? 'Counter' : 'Counters'}
+              </button>
+            ))}
+            <button
+              type="button"
+              disabled={upgrading}
+              onClick={handleUnlockCounters}
+              style={{
+                padding: '10px 18px', borderRadius: 10, border: 'none', fontWeight: 800, cursor: 'pointer',
+                background: 'linear-gradient(135deg, #f97316, #ea580c)', color: '#fff'
+              }}
+            >
+              {upgrading
+                ? 'Activating...'
+                : `Pay ₹${personalizedPrice}/mo & Unlock ${requestedCounters} Counter${requestedCounters > 1 ? 's' : ''}`}
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Status Cards */}

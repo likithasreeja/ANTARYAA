@@ -28,7 +28,8 @@ export default function BottomNav() {
   const location = useLocation();
   const navigate = useNavigate();
   const [showMore, setShowMore] = useState(false);
-  const { language, toggleLanguage, logout } = useStore();
+  const { hasCounterAccess, language, toggleLanguage, logout } = useStore();
+  const visibleTabs = hasCounterAccess ? mainTabs : mainTabs.filter(tab => tab.path !== '/sale');
 
   const handleNav = (path) => {
     if (path === '/more') {
@@ -92,7 +93,7 @@ export default function BottomNav() {
 
       {/* Bottom Navigation Bar */}
       <nav className="bottom-nav">
-        {mainTabs.map(tab => {
+        {visibleTabs.map(tab => {
           if (tab.path === '/sale') {
             return (
               <button

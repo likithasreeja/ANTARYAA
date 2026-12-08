@@ -2,7 +2,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   Home, Package, Wallet, Users, Zap, Brain, 
   MessageSquare, ShoppingCart, Globe, LogOut, Store, Sparkles,
-  BarChart3, Activity, QrCode, FileSpreadsheet, CreditCard
+  BarChart3, Activity, QrCode, FileSpreadsheet, CreditCard, Lock
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { motion } from 'framer-motion';
@@ -26,7 +26,14 @@ const navLinks = [
 export default function Sidebar() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { shop, toggleLanguage, logout } = useStore();
+  const { shop, hasCounterAccess, toggleLanguage, logout } = useStore();
+  const visibleLinks = hasCounterAccess
+    ? navLinks
+    : navLinks.map(link =>
+        link.path === '/sale'
+          ? { path: '/subscription', icon: Lock, label: 'Add Counter POS', badge: 'Pro' }
+          : link
+      );
 
   return (
     <aside className="desktop-sidebar">
@@ -71,12 +78,12 @@ export default function Sidebar() {
         <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '1px', padding: '8px 10px 4px' }}>
           Navigation
         </div>
-        {navLinks.map(link => {
+        {visibleLinks.map(link => {
           const Icon = link.icon;
-          const isActive = location.pathname === link.path;
+          const isActive = location.pathname === link.path && link.label !== 'Add Counter POS';
           return (
             <motion.button
-              key={link.path}
+              key={`${link.path}-${link.label}`}
               whileHover={{ x: 3 }}
               whileTap={{ scale: 0.98 }}
               onClick={() => navigate(link.path)}

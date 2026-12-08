@@ -4,6 +4,8 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
+    { "source": "/counter-pos", "destination": "/counter-pos.html" },
+    { "source": "/counter-pos.html", "destination": "/counter-pos.html" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

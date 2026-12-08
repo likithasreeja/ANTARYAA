@@ -23,6 +23,11 @@ export function StoreProvider({ children }) {
   });
 
   const isAuthenticated = !!token && !!shop;
+  const isRatnadeep = Boolean(shop?.name && /^ratnadeep(\s+.*)?$/i.test(shop.name.trim()));
+  const maxCounters = typeof shop?.maxCounters === 'number' && shop.maxCounters > 0
+    ? shop.maxCounters
+    : (isRatnadeep ? 2 : 0);
+  const hasCounterAccess = maxCounters > 0;
 
   const toggleLanguage = () => {
     // This English-only build keeps the interface in English.
@@ -113,6 +118,8 @@ export function StoreProvider({ children }) {
       token,
       shop,
       isAuthenticated,
+      hasCounterAccess,
+      maxCounters,
       loading,
       language,
       toggleLanguage,

@@ -1,11 +1,11 @@
 import { useNavigate } from 'react-router-dom';
-import { Search, ShoppingCart, Plus, Sparkles, Bell, Calendar } from 'lucide-react';
+import { Search, ShoppingCart, Plus, Sparkles, Bell, Calendar, Lock } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useState, useEffect } from 'react';
 
 export default function Header() {
   const navigate = useNavigate();
-  const { shop } = useStore();
+  const { shop, hasCounterAccess } = useStore();
   const [timeStr, setTimeStr] = useState('');
 
   useEffect(() => {
@@ -67,13 +67,23 @@ export default function Header() {
           <Plus size={16} /> Add Stock
         </button>
 
-        <button
-          onClick={() => navigate('/sale')}
-          className="btn btn-primary btn-sm"
-          style={{ padding: '9px 18px', borderRadius: '12px', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: 6, boxShadow: '0 4px 15px rgba(255,107,53,0.35)' }}
-        >
-          <ShoppingCart size={16} /> New Sale
-        </button>
+        {hasCounterAccess ? (
+          <button
+            onClick={() => navigate('/sale')}
+            className="btn btn-primary btn-sm"
+            style={{ padding: '9px 18px', borderRadius: '12px', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: 6, boxShadow: '0 4px 15px rgba(255,107,53,0.35)' }}
+          >
+            <ShoppingCart size={16} /> New Sale
+          </button>
+        ) : (
+          <button
+            onClick={() => navigate('/subscription')}
+            className="btn btn-secondary btn-sm"
+            style={{ padding: '9px 14px', borderRadius: '12px', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: 6, color: '#fbbf24', border: '1px solid rgba(251,191,36,0.4)', background: 'rgba(251,191,36,0.12)' }}
+          >
+            <Lock size={15} /> Add Counter (Pro)
+          </button>
+        )}
       </div>
     </header>
   );

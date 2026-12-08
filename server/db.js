@@ -145,7 +145,9 @@ const shopSchema = new mongoose.Schema({
   name: { type: String, required: true },
   ownerName: { type: String, required: true },
   city: { type: String },
-  setupComplete: { type: Boolean, default: false }
+  setupComplete: { type: Boolean, default: false },
+  plan: { type: String, enum: ['free', 'pro'], default: 'free' },
+  maxCounters: { type: Number, default: 0 }
 }, { timestamps: true });
 
 const productSchema = new mongoose.Schema({

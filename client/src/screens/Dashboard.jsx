@@ -5,7 +5,7 @@ import {
 } from 'recharts';
 import {
   AlertTriangle, PackagePlus, Play, Pause, RefreshCw, TrendingUp,
-  Store, ExternalLink, Activity, IndianRupee, ShoppingBag, Layers
+  Store, ExternalLink, Activity, IndianRupee, ShoppingBag, Layers, Lock
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { trackEvent } from '../utils/analytics';
@@ -14,7 +14,7 @@ const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { showToast } = useStore();
+  const { showToast, hasCounterAccess, maxCounters } = useStore();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [autoSim, setAutoSim] = useState(false);
@@ -136,6 +136,8 @@ export default function Dashboard() {
           >
             <Activity size={16} color="#f59e0b" /> Sync Counter Sale
           </button>
+        {hasCounterAccess ? (
+          <>
           <button
             onClick={() => handleSimulate(5)}
             disabled={simulating}
@@ -152,17 +154,35 @@ export default function Dashboard() {
           >
             {autoSim ? <><Pause size={16} /> Pause Live Stream</> : <><Play size={16} /> Live Counter Stream</>}
           </button>
-          <a
-            href="/counter-pos.html"
-            target="_blank"
-            rel="noreferrer"
+          {Array.from({ length: maxCounters }, (_, idx) => idx + 1).map(counterNum => (
+            <a
+              key={counterNum}
+              href={`/counter-pos.html?counter=${counterNum}`}
+              target="_blank"
+              rel="noreferrer"
+              style={{
+                padding: '9px 14px', borderRadius: 10,
+                background: counterNum === 1 ? '#2563eb' : '#4f46e5',
+                color: '#fff', fontWeight: 700, textDecoration: 'none',
+                display: 'flex', alignItems: 'center', gap: 6
+              }}
+            >
+              Counter {counterNum} POS <ExternalLink size={15} />
+            </a>
+          ))}
+          </>
+        ) : (
+          <button
+            onClick={() => navigate('/subscription')}
             style={{
-              padding: '9px 14px', borderRadius: 10, background: '#2563eb', color: '#fff',
-              fontWeight: 700, textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 6
+              padding: '9px 14px', borderRadius: 10, border: '1px solid rgba(251, 191, 36, 0.45)',
+              background: 'rgba(251, 191, 36, 0.14)', color: '#fbbf24',
+              fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6
             }}
           >
-            Open Counter POS <ExternalLink size={15} />
-          </a>
+            <Lock size={15} /> Add Counter POS (Pro)
+          </button>
+        )}
         </div>
       </div>
 

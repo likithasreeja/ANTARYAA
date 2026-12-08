@@ -31,6 +31,8 @@ const allowedOrigins = [
   'https://antarya-one.vercel.app',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5174',
   'http://localhost:5175',
   'http://127.0.0.1:5175',
   ...(process.env.FRONTEND_ORIGIN || '').split(',').map(value => value.trim()).filter(Boolean)
@@ -38,7 +40,12 @@ const allowedOrigins = [
 
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin) || origin.endsWith('.vercel.app')) {
+    if (
+      !origin ||
+      allowedOrigins.includes(origin) ||
+      origin.endsWith('.vercel.app') ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+    ) {
       return callback(null, true);
     }
     return callback(new Error('Origin not allowed by CORS'));
@@ -129,12 +136,38 @@ async function shutdown(signal) {
 }
 
 if (require.main === module) {
-  connectDB().then(() => {
+  connectDB().then(async () => {
     if (!isDbConnected()) {
       console.error('Failed to start ANTARYA server: database not connected');
       process.exit(1);
       return;
     }
+
+    // Seed default paid Ratnadeep demo shop (with 2 active Counter POS terminals)
+    try {
+      const { db } = require('./db');
+      const existingRatnadeep = await db.shops.findOne({ phone: '9876543210' });
+      if (!existingRatnadeep) {
+        const bcrypt = require('bcryptjs');
+        const { v4: uuidv4 } = require('uuid');
+        const hashedPassword = await bcrypt.hash('Ratnadeep@123', 10);
+        await new db.shops({
+          id: uuidv4(),
+          name: 'Ratnadeep',
+          ownerName: 'Rajesh Gupta',
+          city: 'Hyderabad',
+          phone: '9876543210',
+          password: hashedPassword,
+          setupComplete: true,
+          plan: 'pro',
+          maxCounters: 2
+        }).save();
+        console.log('🏪 Seeded Ratnadeep Pro demo account (Phone: 9876543210, 2 Counters)');
+      }
+    } catch (seedErr) {
+      console.warn('Ratnadeep demo seed skipped:', seedErr.message);
+    }
+
     serverInstance = app.listen(PORT, '0.0.0.0', () => {
       console.log(`\n🏪 ANTARYA Server running on port ${PORT}`);
       console.log(`   Dukan Ka Dimaag is ready!\n`);
